@@ -1,7 +1,7 @@
 # Plan: Borrower active-loan dashboard
 
 Source: lendflow-plan.md section 3, first bullet: "Active loan dashboard: remaining balance, next payment date/amount, progress ring".
-Status: plan only. No code, commits, or deploys were made.
+Status: implemented in `4d09a77`. Shared tests, typecheck, stubbed API handler check, and fixture browser QA passed. Database-backed payment QA remains open.
 Date: 2026-12-01
 
 ## 1. What exists today
@@ -114,7 +114,7 @@ Mobile layout (390px; follow mobile-ui-spec: stacked cards, 44px tap targets, sa
 
 ## 6. Tests
 
-The repo has no test runner. Smallest sensible addition: Vitest in `shared` (pure functions, no DOM) and in `client` for component tests.
+Vitest runs in `shared`. The planned client component suite is still open.
 
 Unit (shared/src/loan-summary.test.ts), table driven:
 - Single bullet loan, not yet due: remaining, next due, 0% progress.
@@ -184,3 +184,12 @@ Estimate: one focused PR, roughly 600-900 changed lines including tests. Keep it
 ## Owner decisions (2026-12-01)
 - Headline "remaining" figure = payoff today (principal plus interest through today), matching Pay now.
 - Progress ring = percent of total repaid, including interest.
+
+## QA results (2026-12-01)
+
+- `pnpm test` passed all 13 shared Vitest tests. `pnpm typecheck` passed for shared, client, and server. The `.claude/settings.json` commands `pnpm --filter web lint` and `pnpm --filter api lint` matched no packages. The client and server packages have no lint script.
+- The actual borrower `GET /api/loans` handler passed a one-off check with a stubbed Supabase client. It scoped the query to the signed-in borrower, selected and ordered the schedule fields, and returned only pending requests in `pending_requests`. The stub check covered the handler and its query arguments. Database authorization remains unverified.
+- Headless Chromium passed at 390 × 900 and 1440 × 900 using local Vite and intercepted API responses. The dashboard, loan detail, Pay now button, and confirmation dialog showed the same payoff. Tab reached Pay now from Pay interest, Enter opened the dialog, and Escape closed it. Upcoming, due-today, overdue with grace countdown, and paid-off states rendered as expected. The dashboard and checked detail pages had no horizontal overflow.
+- Wallet Pay interest sent the selected new due date. After the fixture returned a partial payment, the ring advanced from 0% to 8% and the summary showed the amount paid toward the installment.
+- InstaPay Pay now submitted a note and receipt. The borrower saw the waiting message and receipt, and the ring stayed at 0% after reload. The lender saw both attachments under From borrowers and sent the confirmation. After the fixture returned a completed loan, the borrower saw Paid off and a 100% ring.
+- The README's `supabase/docker-compose.yml` is absent and Docker and the Supabase CLI were unavailable. Wallet settlement, persistence of the pending request, and lender recording against a real local database remain open. The checks used synthetic data only.
