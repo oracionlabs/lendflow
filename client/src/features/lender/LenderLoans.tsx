@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/lib/api'
 import { formatCents, useCurrency } from '@/lib/utils'
@@ -281,6 +281,8 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
 }
 
 function PortfolioRow({ item, today, onRecord }: { item: CommitmentWithLoan; today: string; onRecord?: () => void }) {
+  const navigate = useNavigate()
+  const detailPath = `/lender/commitments/${item.id}`
   const loan = item.loans
   const currency = loan.currency
   const next = openRows(loan)[0]
@@ -292,9 +294,16 @@ function PortfolioRow({ item, today, onRecord }: { item: CommitmentWithLoan; tod
   const [kind, detail] = typeLines(loan)
 
   return (
-    <tr className="border-b border-border align-top hover:bg-card">
+    <tr
+      className="cursor-pointer border-b border-border align-top hover:bg-card"
+      onClick={event => {
+        if (event.target instanceof Element && event.target.closest('a, button')) return
+        if (window.getSelection()?.type === 'Range') return
+        navigate(detailPath)
+      }}
+    >
       <td className="px-6 py-3">
-        <Link to={`/lender/commitments/${item.id}`} className="font-medium hover:underline">{personName(loan.users) || 'Borrower'}</Link>
+        <Link to={detailPath} className="font-medium hover:underline">{personName(loan.users) || 'Borrower'}</Link>
         <p className="text-[12px] text-muted-foreground">{loanCode(loan.id)}</p>
       </td>
       <td className="px-3 py-3 text-[13px]">
