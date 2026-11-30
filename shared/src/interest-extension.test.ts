@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fixedInterestExtensionDate, interestExtensionError, parseInterestExtension } from './interest-extension'
+import { fixedInterestExtensionDate, interestExtensionError, parseInterestExtension, quoteExtensionInterest } from './interest-extension'
 
 describe('interest extension rules', () => {
   beforeEach(() => {
@@ -24,6 +24,15 @@ describe('interest extension rules', () => {
     expect(interestExtensionError(null, '2026-12-04', '2026-12-05')).toBeNull()
     expect(interestExtensionError(null, '2026-12-04', '2026-12-04')).toContain('after')
     expect(interestExtensionError({ mode: 'custom' }, '2026-12-04', '2027-02-30')).toContain('valid')
+  })
+
+  it('quotes annual interest in cents for the new period across calendar boundaries', () => {
+    expect(quoteExtensionInterest(100000, 0.365, '2026-12-30', '2027-01-04'))
+      .toEqual({ days: 5, interest: 500 })
+    expect(quoteExtensionInterest(100000, 0.365, '2026-12-02', '2026-12-16'))
+      .toEqual({ days: 14, interest: 1400 })
+    expect(quoteExtensionInterest(100000, 0.365, '2027-02-01', '2027-02-30'))
+      .toEqual({ days: 0, interest: 0 })
   })
 
   it('rejects disabled requests and malformed lender rules', () => {

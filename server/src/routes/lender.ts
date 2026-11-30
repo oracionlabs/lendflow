@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express'
 import { supabaseAdmin } from '../lib/supabase'
 import { assessCredit } from '../lib/credit-assessment'
 import { ensureLoanAccess } from '../lib/loan-access'
-import { applyTodayInterest, partialAdvanceSavings, quoteAdvance, parseInterestExtension } from '@lendflow/shared'
+import { addCalendarDays, applyTodayInterest, partialAdvanceSavings, quoteAdvance, parseInterestExtension, quoteExtensionInterest } from '@lendflow/shared'
 import { createNotification } from '../lib/notifications'
 import { planInterestRoll } from '../lib/roll-due'
 
@@ -880,19 +880,14 @@ router.post('/loans/:loanId/extend', async (req: Request, res: Response): Promis
   if (!open.length) { res.status(400).json({ error: 'This loan is already paid' }); return }
 
   const last = open[open.length - 1]
-  const extraDays = Math.round((Date.parse(`${due_date}T00:00:00`) - Date.parse(`${last.due_date}T00:00:00`)) / 86400000)
+  const remainingPrincipal = open.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
+  const { days: extraDays, interest: extraInterest } = quoteExtensionInterest(remainingPrincipal, Number(loan.interest_rate), last.due_date, due_date)
   if (extraDays <= 0) {
     res.status(400).json({ error: 'The new due date has to be after the current full-payment date' })
     return
   }
-
-  const remainingPrincipal = open.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
-  const extraInterest = Math.round(remainingPrincipal * Number(loan.interest_rate) * extraDays / 365)
-
   for (const row of open) {
-    const shifted = new Date(`${row.due_date}T00:00:00`)
-    shifted.setDate(shifted.getDate() + extraDays)
-    const nextDue = shifted.toISOString().split('T')[0]
+    const nextDue = addCalendarDays(row.due_date, extraDays)
     const isLast = row.id === last.id
     const { error } = await db.from('loan_schedule').update({
       due_date: nextDue,
@@ -902,9 +897,7 @@ router.post('/loans/:loanId/extend', async (req: Request, res: Response): Promis
     if (error) { res.status(500).json({ error: error.message }); return }
   }
 
-  const newMaturity = new Date(`${last.due_date}T00:00:00`)
-  newMaturity.setDate(newMaturity.getDate() + extraDays)
-  const maturity = newMaturity.toISOString().split('T')[0]
+  const maturity = due_date
   await db.from('loans').update({
     total_repayment: (loan.total_repayment ?? 0) + extraInterest,
     maturity_date: maturity,
@@ -1098,17 +1091,14 @@ router.post('/borrower-requests/:id/decide', async (req: Request, res: Response)
     const due = request.requested_due_date
     if (!due) { res.status(400).json({ error: 'This request has no date' }); return }
     const last = open[open.length - 1]
-    const extraDays = Math.round((Date.parse(`${due}T00:00:00`) - Date.parse(`${last.due_date}T00:00:00`)) / 86400000)
+    const remainingPrincipal = open.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
+    const { days: extraDays, interest: extraInterest } = quoteExtensionInterest(remainingPrincipal, Number(loan.interest_rate), last.due_date, due)
     if (extraDays <= 0) {
       res.status(400).json({ error: 'The requested date is no longer after the current due date' })
       return
     }
-    const remainingPrincipal = open.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
-    const extraInterest = Math.round(remainingPrincipal * Number(loan.interest_rate) * extraDays / 365)
     for (const row of open) {
-      const shifted = new Date(`${row.due_date}T00:00:00`)
-      shifted.setDate(shifted.getDate() + extraDays)
-      const nextDue = shifted.toISOString().split('T')[0]
+      const nextDue = addCalendarDays(row.due_date, extraDays)
       const isLast = row.id === last.id
       const { error } = await db.from('loan_schedule').update({
         due_date: nextDue,
@@ -1117,11 +1107,9 @@ router.post('/borrower-requests/:id/decide', async (req: Request, res: Response)
       }).eq('id', row.id)
       if (error) { res.status(500).json({ error: error.message }); return }
     }
-    const maturityDate = new Date(`${last.due_date}T00:00:00`)
-    maturityDate.setDate(maturityDate.getDate() + extraDays)
     await db.from('loans').update({
       total_repayment: (loan.total_repayment ?? 0) + extraInterest,
-      maturity_date: maturityDate.toISOString().split('T')[0],
+      maturity_date: due,
     }).eq('id', request.loan_id)
     await db.from('funding_commitments').update({
       expected_yield: (commitment.expected_yield ?? 0) + extraInterest,

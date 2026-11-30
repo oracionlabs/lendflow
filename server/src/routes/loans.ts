@@ -3,7 +3,7 @@ import { supabaseAdmin } from '../lib/supabase'
 import { requireBorrower } from '../middleware/requireRole'
 import { assessCredit } from '../lib/credit-assessment'
 import { previewMonthlyPayment } from '../lib/amortization'
-import { quoteAdvance, quoteAsOfToday, interestExtensionError, lastOpenPrincipalDue } from '@lendflow/shared'
+import { quoteAdvance, quoteAsOfToday, interestExtensionError, lastOpenPrincipalDue, quoteExtensionInterest } from '@lendflow/shared'
 import { createNotification } from '../lib/notifications'
 import { CREDIT_GRADE_RATES } from '@lendflow/shared'
 import type { User } from '@lendflow/shared'
@@ -508,13 +508,13 @@ router.post('/:id/requests', requireBorrower, async (req: Request, res: Response
   let requestedDue = due_date ?? null
   if (kind === 'extension') {
     const last = open[open.length - 1]
-    const extraDays = Math.round((Date.parse(`${due_date}T00:00:00Z`) - Date.parse(`${last.due_date}T00:00:00Z`)) / 86400000)
-    if (extraDays <= 0) {
+    const principal = open.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
+    const quote = quoteExtensionInterest(principal, Number(loan.interest_rate), last.due_date, due_date ?? '')
+    if (quote.days <= 0) {
       res.status(400).json({ error: 'The new due date has to be after the current full-payment date' })
       return
     }
-    const principal = open.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
-    amount = Math.round(principal * Number(loan.interest_rate) * extraDays / 365)
+    amount = quote.interest
     requestedDue = due_date ?? null
   } else if (kind === 'pay_in_full') {
     amount = todayQuote?.payment_today ?? 0

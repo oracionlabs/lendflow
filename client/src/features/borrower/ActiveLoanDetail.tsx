@@ -11,7 +11,7 @@ import { toast } from 'sonner'
 import type { Loan, LoanScheduleItem } from '@lendflow/shared'
 import {
   addCalendarDays, daysBetween, fixedInterestExtensionDate,
-  interestExtensionError, lastOpenPrincipalDue, quoteAdvance, quoteAsOfToday, summarizeLoan,
+  interestExtensionError, lastOpenPrincipalDue, manilaToday, quoteAdvance, quoteAsOfToday, quoteExtensionInterest, summarizeLoan,
 } from '@lendflow/shared'
 import { loanTitle } from '@/lib/loan-label'
 import { CalendarClock, CheckCircle, Clock, AlertCircle, XCircle } from 'lucide-react'
@@ -302,9 +302,11 @@ export function ActiveLoanDetail() {
         <>
           {nextDue && loan.status !== 'completed' && (() => {
             const open = (schedule ?? []).filter(row => !['paid', 'waived'].includes(row.status))
-            const today = quoteAsOfToday(open, loan.interest_rate ?? 0)
+            const asOf = manilaToday()
+            const today = quoteAsOfToday(open, loan.interest_rate ?? 0, asOf)
             const interestLeft = today?.interest_today ?? 0
-            const principalLeft = today?.principal ?? open.reduce((sum, row) => sum + Math.max(0, row.principal_due - row.principal_paid), 0)
+            const remainingPrincipal = open.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
+            const principalLeft = today?.principal ?? remainingPrincipal
             const last = open[open.length - 1]
             const currentPrincipalDue = lastOpenPrincipalDue(open)
             const extensionRule = loan.interest_extension
@@ -315,15 +317,13 @@ export function ActiveLoanDetail() {
             const pendingInterest = asks?.find(row => row.kind === 'interest_only' && row.status === 'pending')
             const pendingFull = asks?.find(row => row.kind === 'pay_in_full' && row.status === 'pending')
             const fullAmount = summary.payoffToday
-            const extraDays = extendDate && last
-              ? Math.round((Date.parse(`${extendDate}T00:00:00Z`) - Date.parse(`${last.due_date}T00:00:00Z`)) / 86400000)
-              : 0
-            const extra = extraDays > 0 ? Math.round(principalLeft * (loan.interest_rate ?? 0) * extraDays / 365) : 0
+            const { days: extraDays, interest: extra } = quoteExtensionInterest(remainingPrincipal, loan.interest_rate ?? 0, last.due_date, extendDate)
             const instapay = loan.payment_channel === 'instapay'
             const canRequestExtension = instapay && !pendingExtension
             const canPayInterest = interestLeft > 0 && canExtendByPayingInterest && !(instapay && pendingInterest)
             const validDue = currentPrincipalDue && !interestExtensionError(extensionRule, currentPrincipalDue, newInterestDue)
             const rollDays = validDue ? daysBetween(currentPrincipalDue, newInterestDue) : 0
+            const { interest: newInterest } = quoteExtensionInterest(remainingPrincipal, loan.interest_rate ?? 0, asOf, newInterestDue)
             const earliestDue = currentPrincipalDue ? addCalendarDays(currentPrincipalDue, 1) : undefined
             return (
               <>
@@ -474,7 +474,7 @@ export function ActiveLoanDetail() {
                         Pays the interest through today and moves the principal of {fmt(principalLeft)} to a later due date.
                         {instapay ? ' Your lender records it when the money arrives.' : ''}
                       </p>
-                      <p className="caps mt-6">Interest</p>
+                      <p className="caps mt-6">Interest to pay today</p>
                       <p className="num mt-2 text-[44px] leading-none">{fmt(interestLeft)}</p>
                       {fixedDue ? (
                         <p className="mt-6 text-sm">New due date: {formatDate(fixedDue)}</p>
@@ -494,6 +494,12 @@ export function ActiveLoanDetail() {
                       )}
                       {!fixedDue && rollDays > 0 && (
                         <p className="mt-3 text-sm">Principal moves {rollDays} days, to {formatDate(newInterestDue)}.</p>
+                      )}
+                      {validDue && (
+                        <p className="mt-3 text-sm">
+                          New interest added to your loan: <strong>{fmt(newInterest)}</strong>.
+                          {instapay && ' Estimated through the new due date. The amount is recalculated when your lender records the payment.'}
+                        </p>
                       )}
                       {instapay && (
                         <>

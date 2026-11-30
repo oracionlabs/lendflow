@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { formatCents, formatDate, formatPercent, getCurrencySymbol } from '@/lib/utils'
 import { CreditGradeBadge } from '@/components/shared/CreditGradeBadge'
 import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
-import { LOAN_PURPOSE_LABELS, partialAdvanceSavings, quoteAdvance } from '@lendflow/shared'
+import { LOAN_PURPOSE_LABELS, partialAdvanceSavings, quoteAdvance, quoteExtensionInterest } from '@lendflow/shared'
 import { ArrowLeft, TrendingUp, XCircle } from 'lucide-react'
 import { QrImage } from '@/components/shared/QrImage'
 import type { InterestExtension, LoanScheduleItem } from '@lendflow/shared'
@@ -410,11 +410,8 @@ export function CommitmentDetail() {
             const openRows = schedule.filter(row => row.status !== 'paid' && row.status !== 'waived')
             const last = openRows[openRows.length - 1]
             if (!last) return null
-            const extraDays = extendDate
-              ? Math.round((Date.parse(`${extendDate}T00:00:00`) - Date.parse(`${last.due_date}T00:00:00`)) / 86400000)
-              : 0
-            const principal = openRows.reduce((sum, row) => sum + Math.max(0, row.principal_due - row.principal_paid), 0)
-            const extra = extraDays > 0 ? Math.round(principal * (loan.interest_rate ?? 0) * extraDays / 365) : 0
+            const principal = openRows.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
+            const { days: extraDays, interest: extra } = quoteExtensionInterest(principal, loan.interest_rate ?? 0, last.due_date, extendDate)
             const stillOwed = openRows.reduce((sum, row) => sum + Math.max(0, row.total_due - row.total_paid), 0)
             return (
               <div className="space-y-2 border-t pt-3">

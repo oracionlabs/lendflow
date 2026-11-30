@@ -23,6 +23,17 @@ export function addCalendarDays(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10)
 }
 
+export function isCalendarDate(date: string): boolean {
+  const timestamp = Date.parse(`${date}T00:00:00Z`)
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(timestamp) && addCalendarDays(date, 0) === date
+}
+
+export function quoteExtensionInterest(principal: number, annualRate: number, from: string, due: string) {
+  const days = isCalendarDate(due) ? Math.max(0, daysBetween(from, due)) : 0
+  const rate = Number.isFinite(annualRate) ? Math.max(0, annualRate) : 0
+  return { days, interest: Math.round(Math.max(0, principal) * rate * days / 365) }
+}
+
 export function fixedInterestExtensionDate(rule: InterestExtension | null | undefined, currentDue: string): string | null {
   if (rule?.mode !== 'days' && rule?.mode !== 'weeks') return null
   return addCalendarDays(interestExtensionBase(currentDue), rule.duration * (rule.mode === 'weeks' ? 7 : 1))
@@ -30,8 +41,7 @@ export function fixedInterestExtensionDate(rule: InterestExtension | null | unde
 
 export function interestExtensionError(rule: InterestExtension | null | undefined, currentDue: string, due: string): string | null {
   if (rule?.mode === 'disabled') return 'Your lender has disabled interest-only extensions'
-  const timestamp = Date.parse(`${due}T00:00:00Z`)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !Number.isFinite(timestamp) || addCalendarDays(due, 0) !== due) {
+  if (!isCalendarDate(due)) {
     return 'Choose a valid new due date'
   }
   const fixed = fixedInterestExtensionDate(rule, currentDue)
