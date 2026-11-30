@@ -6,25 +6,18 @@ import { formatCents, useCurrency } from '@/lib/utils'
 import { toast } from 'sonner'
 import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
 import { type DashboardLoan } from '@/features/lender/CommitmentCard'
-import { LOAN_PURPOSE_LABELS } from '@lendflow/shared'
+import { daysBetween, LOAN_PURPOSE_LABELS, manilaToday } from '@lendflow/shared'
 import type { FundingCommitment } from '@lendflow/shared'
 import { TrendingUp } from 'lucide-react'
 import { LenderCollections } from '@/features/lender/LenderCollections'
 import { BorrowerRequests } from '@/features/lender/BorrowerRequests'
+import { borrowerLoanSummary } from '@/lib/loan-label'
 
 interface CommitmentWithLoan extends FundingCommitment {
   loans: DashboardLoan
 }
 
 const METHODS = ['InstaPay', 'Cash', 'Bank transfer']
-
-function manilaToday() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date())
-}
-
-function dayGap(due: string) {
-  return Math.round((Date.parse(`${due}T00:00:00Z`) - Date.parse(`${manilaToday()}T00:00:00Z`)) / 86400000)
-}
 
 function formatDue(due: string) {
   return new Date(`${due}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
@@ -47,7 +40,7 @@ function openRows(loan: DashboardLoan) {
     .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.installment_number - b.installment_number)
 }
 
-function remainingOf(loan: DashboardLoan) {
+function scheduledRemainingOf(loan: DashboardLoan) {
   return openRows(loan).reduce((sum, row) => sum + Math.max(0, row.total_due - (row.total_paid ?? 0)), 0)
 }
 
@@ -124,8 +117,9 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
       return left.localeCompare(right)
     })
   const completed = rows.filter(item => item.loans?.status === 'completed')
+  const today = manilaToday()
   const selected = rows.find(item => item.id === selectedId) ?? null
-  const selectedRemaining = selected ? remainingOf(selected.loans) : 0
+  const selectedRemaining = selected ? scheduledRemainingOf(selected.loans) : 0
   const typed = Math.round(Number(amount) * 100)
   const recordAmount = typed > 0 ? Math.min(typed, selectedRemaining) : selectedRemaining
   const partial = typed > 0 && typed < selectedRemaining
@@ -201,7 +195,7 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
                   <th className="px-3 py-2 font-semibold">Type</th>
                   <th className="px-3 py-2 font-semibold">Lent</th>
                   <th className="px-3 py-2 font-semibold">Rate · term</th>
-                  <th className="px-3 py-2 font-semibold">Remaining</th>
+                  <th className="px-3 py-2 font-semibold">Payoff today</th>
                   <th className="px-3 py-2 font-semibold">Next payment</th>
                   <th className="px-6 py-2" />
                 </tr>
@@ -211,14 +205,14 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
                   <td colSpan={7} className="px-6 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.16em]">Active · {active.length}</td>
                 </tr>
                 {active.map(item => (
-                  <PortfolioRow key={item.id} item={item} onRecord={() => openRecord(item.id)} />
+                  <PortfolioRow key={item.id} item={item} today={today} onRecord={() => openRecord(item.id)} />
                 ))}
                 <tr className="border-t border-foreground">
                   <td className="px-6 py-3 text-[11px] font-semibold uppercase tracking-[0.16em]">Total</td>
                   <td />
                   <td className="num px-3 py-3">{formatCents(active.reduce((sum, item) => sum + item.amount, 0), active[0]?.loans.currency)}</td>
                   <td />
-                  <td className="num px-3 py-3">{formatCents(active.reduce((sum, item) => sum + remainingOf(item.loans), 0), active[0]?.loans.currency)}</td>
+                  <td className="num px-3 py-3">{formatCents(active.reduce((sum, item) => sum + borrowerLoanSummary(item.loans, today).payoffToday, 0), active[0]?.loans.currency)}</td>
                   <td colSpan={2} />
                 </tr>
                 {completed.length > 0 && (
@@ -227,7 +221,7 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
                       <td colSpan={7} className="px-6 pb-1 pt-6 text-[11px] font-semibold uppercase tracking-[0.16em]">Completed · {completed.length}</td>
                     </tr>
                     {completed.map(item => (
-                      <PortfolioRow key={item.id} item={item} />
+                      <PortfolioRow key={item.id} item={item} today={today} />
                     ))}
                   </>
                 )}
@@ -241,7 +235,7 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
               <p className="mt-1 text-[12.5px] text-muted-foreground">
                 {partial
                   ? 'Remaining balance stays on the schedule.'
-                  : 'Leave this at zero to record the full remaining balance.'}
+                  : 'Leave this at zero to record the full scheduled balance.'}
               </p>
               <label className="mt-4 block text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground" htmlFor="partial-amount">Amount</label>
               <div className="mt-1 flex items-end gap-1 border-b border-foreground">
@@ -286,12 +280,12 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
   )
 }
 
-function PortfolioRow({ item, onRecord }: { item: CommitmentWithLoan; onRecord?: () => void }) {
+function PortfolioRow({ item, today, onRecord }: { item: CommitmentWithLoan; today: string; onRecord?: () => void }) {
   const loan = item.loans
   const currency = loan.currency
   const next = openRows(loan)[0]
-  const remaining = remainingOf(loan)
-  const gap = next ? dayGap(next.due_date) : null
+  const { payoffToday, scheduledRemaining } = borrowerLoanSummary(loan, today)
+  const gap = next ? daysBetween(today, next.due_date) : null
   const last = [...(loan.loan_schedule ?? [])].sort((a, b) => a.installment_number - b.installment_number).at(-1)
   const isFinal = !!next && !!last && next.installment_number === last.installment_number && (loan.loan_schedule?.length ?? 0) > 1
   const done = loan.status === 'completed'
@@ -312,7 +306,7 @@ function PortfolioRow({ item, onRecord }: { item: CommitmentWithLoan; onRecord?:
         <p>{((loan.interest_rate ?? 0) * 100).toFixed(1)}%</p>
         <p className="text-muted-foreground">{termLine(loan)}</p>
       </td>
-      <td className="num px-3 py-3">{formatCents(remaining, currency)}</td>
+      <td className="num px-3 py-3">{formatCents(payoffToday, currency)}</td>
       <td className="px-3 py-3 text-[13px]">
         {done ? (
           <p className="text-muted-foreground">Paid off {paidOffOn(loan)}</p>
@@ -326,7 +320,7 @@ function PortfolioRow({ item, onRecord }: { item: CommitmentWithLoan; onRecord?:
         )}
       </td>
       <td className="px-6 py-3 text-right">
-        {onRecord && remaining > 0 && (
+        {onRecord && scheduledRemaining > 0 && (
           <button type="button" onClick={onRecord} className="text-[13px] font-semibold text-accent">Record payment</button>
         )}
       </td>
