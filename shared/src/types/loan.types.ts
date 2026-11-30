@@ -94,3 +94,16 @@ export interface LoanScheduleItem {
   days_late: number
   created_at: string
 }
+
+/** Schedule columns embedded in the borrower `GET /api/loans` list. */
+export type BorrowerLoanScheduleEmbed = Pick<
+  LoanScheduleItem,
+  'installment_number' | 'due_date' | 'principal_due' | 'principal_paid' | 'interest_due' | 'interest_paid'
+  | 'total_due' | 'total_paid' | 'late_fee' | 'days_late' | 'paid_at' | 'status'
+>
+
+export interface PendingBorrowerRequest {
+  kind: 'extension' | 'interest_only' | 'pay_in_full'
+  status: string
+  amount: number | null
+}

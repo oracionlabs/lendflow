@@ -60,14 +60,21 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
           users!lender_id ( name )
         ),
         loan_schedule (
-          installment_number, due_date, total_due, total_paid, status
-        )
+          installment_number, due_date, principal_due, principal_paid, interest_due, interest_paid,
+          total_due, total_paid, late_fee, days_late, paid_at, status
+        ),
+        borrower_requests ( kind, status, amount )
       `)
       .eq('borrower_id', user.id)
       .order('created_at', { ascending: false })
+      .order('installment_number', { referencedTable: 'loan_schedule', ascending: true })
 
     if (error) { res.status(500).json({ error: error.message }); return }
-    res.json({ loans: data })
+    const loans = (data ?? []).map(({ borrower_requests, ...loan }) => ({
+      ...loan,
+      pending_requests: (borrower_requests ?? []).filter((r: { status: string }) => r.status === 'pending'),
+    }))
+    res.json({ loans })
     return
   }
 
@@ -216,7 +223,12 @@ router.get('/:id', async (req: Request, res: Response): Promise<void> => {
     }
   }
 
-  res.json({ loan, instapay_qr })
+  const { data: settings } = await db
+    .from('platform_settings')
+    .select('grace_period_days')
+    .single()
+
+  res.json({ loan, instapay_qr, grace_period_days: settings?.grace_period_days ?? 5 })
 })
 
 router.put('/:id', requireBorrower, async (req: Request, res: Response): Promise<void> => {

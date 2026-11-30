@@ -5,10 +5,11 @@ import api from '@/lib/api'
 import { formatCents, formatDate, formatPercent, useCurrencySymbol } from '@/lib/utils'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { CreditGradeBadge } from '@/components/shared/CreditGradeBadge'
-import { TableSkeleton } from '@/components/shared/LoadingSkeleton'
+import { TableSkeleton, LoanSummarySkeleton } from '@/components/shared/LoadingSkeleton'
+import { LoanSummaryCard } from './LoanSummaryCard'
 import { toast } from 'sonner'
 import type { Loan, LoanScheduleItem } from '@lendflow/shared'
-import { quoteAdvance, quoteAsOfToday } from '@lendflow/shared'
+import { quoteAdvance, quoteAsOfToday, summarizeLoan } from '@lendflow/shared'
 import { loanTitle } from '@/lib/loan-label'
 import { CheckCircle, Clock, AlertCircle, XCircle } from 'lucide-react'
 import { Modal } from '@/components/shared/Modal'
@@ -49,10 +50,10 @@ export function ActiveLoanDetail() {
   const [payReceipt, setPayReceipt] = useState<string | null>(null)
   const [receiptBusy, setReceiptBusy] = useState(false)
 
-  const { data: loanPayload, isLoading: loanLoading } = useQuery({
+  const { data: loanPayload, isLoading: loanLoading, isError: loanError, refetch: refetchLoan } = useQuery({
     queryKey: ['loan', id],
     queryFn: async () => {
-      const { data } = await api.get<{ loan: Loan; instapay_qr?: string | null }>(`/api/loans/${id}`)
+      const { data } = await api.get<{ loan: Loan; instapay_qr?: string | null; grace_period_days?: number }>(`/api/loans/${id}`)
       return data
     },
   })
@@ -86,9 +87,6 @@ export function ActiveLoanDetail() {
 
   const nextDue = schedule?.find(s => !['paid', 'waived'].includes(s.status))
 
-  const totalPaid = schedule?.filter(s => s.status === 'paid').reduce((sum, s) => sum + s.total_paid, 0) ?? 0
-  const totalDue = schedule?.reduce((sum, s) => sum + s.total_due, 0) ?? 0
-  const progressPct = totalDue > 0 ? (totalPaid / totalDue) * 100 : 0
 
   const handlePayment = async () => {
     if (!nextDue) return
@@ -116,7 +114,7 @@ export function ActiveLoanDetail() {
   const { data: asks } = useQuery({
     queryKey: ['loan-requests', id],
     queryFn: async () => {
-      const { data } = await api.get<{ requests: Array<{ id: string; kind: 'extension' | 'interest_only' | 'pay_in_full'; requested_due_date: string | null; amount: number | null; status: string }> }>(`/api/loans/${id}/requests`)
+      const { data } = await api.get<{ requests: Array<{ id: string; receipt_url?: string | null; kind: 'extension' | 'interest_only' | 'pay_in_full'; requested_due_date: string | null; amount: number | null; status: string }> }>(`/api/loans/${id}/requests`)
       return data.requests ?? []
     },
     enabled: !!loanData && ['active', 'repaying'].includes(loanData.status),
@@ -193,9 +191,21 @@ export function ActiveLoanDetail() {
     },
   })
 
-  if (loanLoading) return <TableSkeleton />
+  if (loanLoading) return <div className="max-w-4xl mx-auto space-y-4"><LoanSummarySkeleton /><TableSkeleton rows={3} /></div>
 
-  const loan = loanData!
+  if (loanError || !loanData) {
+    return (
+      <div className="max-w-4xl mx-auto card-base p-5 space-y-3">
+        <p className="font-medium">Could not load your loan. Try again.</p>
+        <button type="button" onClick={() => refetchLoan()} className="min-h-11 rounded-lg border px-4 text-sm font-medium">Retry</button>
+      </div>
+    )
+  }
+
+  const loan = loanData
+  const summary = summarizeLoan(loan, schedule ?? [], undefined, loanPayload?.grace_period_days)
+  const pendingAsks = (asks ?? []).filter(row => row.status === 'pending')
+  const pendingReceipt = pendingAsks.find(row => row.receipt_url)?.receipt_url ?? null
   const fmt = (cents: number): string => formatCents(cents, loan.currency)
 
   return (
@@ -232,6 +242,10 @@ export function ActiveLoanDetail() {
           )}
         </div>
       </div>
+
+      {['active', 'repaying', 'completed'].includes(loan.status) && (
+        <LoanSummaryCard loan={loan} summary={summary} pending={pendingAsks} receiptUrl={pendingReceipt} />
+      )}
 
       {showCancel && (
         <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-5 space-y-4">
@@ -286,7 +300,7 @@ export function ActiveLoanDetail() {
             const pendingExtension = asks?.find(row => row.kind === 'extension' && row.status === 'pending')
             const pendingInterest = asks?.find(row => row.kind === 'interest_only' && row.status === 'pending')
             const pendingFull = asks?.find(row => row.kind === 'pay_in_full' && row.status === 'pending')
-            const fullAmount = today?.payment_today ?? 0
+            const fullAmount = summary.payoffToday
             const extraDays = extendDate && last
               ? Math.round((Date.parse(`${extendDate}T00:00:00Z`) - Date.parse(`${last.due_date}T00:00:00Z`)) / 86400000)
               : 0
@@ -508,7 +522,7 @@ export function ActiveLoanDetail() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="card-base p-4">
               <p className="text-xs text-muted-foreground">{loan.repayment_type === 'dated' ? 'Next payment' : 'Monthly Payment'}</p>
-              <p className="text-xl font-bold mt-1">{fmt(loan.repayment_type === 'dated' ? Math.max(0, (nextDue?.total_due ?? 0) - (nextDue?.total_paid ?? 0)) : (loan.monthly_payment ?? 0))}</p>
+              <p className="text-xl font-bold mt-1">{fmt(loan.repayment_type === 'dated' ? (summary.nextDue?.amount ?? 0) : (loan.monthly_payment ?? 0))}</p>
               {loan.repayment_type === 'dated' && nextDue && (
                 <p className="text-xs text-muted-foreground mt-1">{formatDate(nextDue.due_date)}</p>
               )}
@@ -520,20 +534,6 @@ export function ActiveLoanDetail() {
             <div className="card-base p-4">
               <p className="text-xs text-muted-foreground">Total Repayment</p>
               <p className="text-xl font-bold mt-1">{fmt(loan.total_repayment ?? 0)}</p>
-            </div>
-          </div>
-
-          <div className="card-base p-5 space-y-3">
-            <div className="flex justify-between text-sm">
-              <span className="font-medium">Repayment Progress</span>
-              <span className="text-muted-foreground">{progressPct.toFixed(0)}% paid</span>
-            </div>
-            <div className="h-3 rounded-full bg-muted">
-              <div className="h-3 rounded-full bg-primary transition-all" style={{ width: `${progressPct}%` }} />
-            </div>
-            <div className="flex justify-between text-xs text-muted-foreground">
-              <span>Paid: {fmt(totalPaid)}</span>
-              <span>Total: {fmt(totalDue)}</span>
             </div>
           </div>
 
@@ -625,13 +625,6 @@ export function ActiveLoanDetail() {
             </div>
           )}
 
-          {loan.status === 'completed' && (
-            <div className="rounded-lg border border-green-200 bg-green-50 p-6 text-center">
-              <CheckCircle className="h-10 w-10 text-green-600 mx-auto mb-3" />
-              <h3 className="text-lg font-bold text-green-900">Loan Fully Repaid!</h3>
-              <p className="text-sm text-green-700 mt-1">Congratulations — you've completed your loan.</p>
-            </div>
-          )}
         </>
       )}
 

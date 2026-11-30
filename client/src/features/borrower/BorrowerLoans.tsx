@@ -4,14 +4,14 @@ import api from '@/lib/api'
 import { formatCents, formatDate, formatPercent, useCurrency } from '@/lib/utils'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
-import { loanBalance, loanTitle, personName } from '@/lib/loan-label'
+import { borrowerLoanSummary, loanTitle, personName } from '@/lib/loan-label'
 import { BorrowerTotals } from './BorrowerTotals'
-import type { Loan } from '@lendflow/shared'
+import type { BorrowerLoanScheduleEmbed, Loan } from '@lendflow/shared'
 import { ChevronRight, FileText } from 'lucide-react'
 
 interface BorrowerLoan extends Loan {
   funding_commitments?: { users?: { name?: string } | { name?: string }[] | null }[]
-  loan_schedule?: { due_date: string; total_due: number; total_paid?: number | null; status: string }[]
+  loan_schedule?: BorrowerLoanScheduleEmbed[]
 }
 
 const ACTIVE_STATUSES = ['active', 'repaying', 'approved', 'funding', 'fully_funded']
@@ -21,8 +21,10 @@ const PAST_STATUSES = ['completed', 'rejected', 'cancelled', 'defaulted']
 function LoanCard({ loan }: { loan: BorrowerLoan }) {
   const currency = loan.currency
   const lender = personName(loan.funding_commitments?.[0]?.users)
-  const { remaining, paid, nextDue } = loanBalance(loan.loan_schedule)
-  const due = nextDue ?? loan.maturity_date
+  const summary = borrowerLoanSummary(loan)
+  const remaining = summary.payoffToday
+  const paid = summary.paid
+  const due = summary.nextDue?.date ?? loan.maturity_date
   const rate = loan.interest_rate && loan.interest_rate > 0 ? formatPercent(loan.interest_rate) : null
   return (
     <Link to={`/borrower/loans/${loan.id}`}

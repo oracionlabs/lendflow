@@ -2,7 +2,7 @@ import { formatCents } from '@/lib/utils'
 import { borrowerSnapshot } from '@/lib/loan-label'
 import type { ScheduleBit } from '@/lib/loan-label'
 
-export function BorrowerTotals({ loans }: { loans: { status: string; currency?: string; loan_schedule?: ScheduleBit[] }[] }) {
+export function BorrowerTotals({ loans }: { loans: { status: string; currency?: string; interest_rate?: number | null; loan_schedule?: ScheduleBit[] }[] }) {
   const snap = borrowerSnapshot(loans)
   if (!snap.openCount) return null
   const money = (cents: number) => formatCents(cents, snap.currency)

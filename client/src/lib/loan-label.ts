@@ -1,4 +1,5 @@
-import { LOAN_PURPOSE_LABELS } from '@lendflow/shared'
+import { LOAN_PURPOSE_LABELS, summarizeLoan } from '@lendflow/shared'
+import type { LoanSummary, SummaryScheduleRow } from '@lendflow/shared'
 
 export interface LoanLabelSource {
   purpose: string
@@ -22,6 +23,28 @@ export interface ScheduleBit {
   total_due: number
   total_paid?: number | null
   status: string
+  // Present on the borrower list embed; needed for the shared summary.
+  principal_due?: number
+  principal_paid?: number | null
+  interest_due?: number
+  interest_paid?: number | null
+  late_fee?: number | null
+  installment_number?: number
+  paid_at?: string | null
+}
+
+/** Shared borrower figures for one loan (dashboard, list, totals). */
+export function borrowerLoanSummary(
+  loan: { status: string; interest_rate?: number | null; loan_schedule?: ScheduleBit[] },
+  asOf?: string,
+  graceDays?: number | null,
+): LoanSummary {
+  const rows: SummaryScheduleRow[] = (loan.loan_schedule ?? []).map(row => ({
+    ...row,
+    principal_due: row.principal_due ?? row.total_due,
+    interest_due: row.interest_due ?? 0,
+  }))
+  return summarizeLoan(loan, rows, asOf, graceDays)
 }
 
 export function loanBalance(rows: ScheduleBit[] | undefined) {
@@ -53,7 +76,7 @@ export function collectionBucket(due: string, today = manilaToday()): Collection
   return null
 }
 
-export function borrowerSnapshot(loans: { status: string; currency?: string; loan_schedule?: ScheduleBit[] }[]) {
+export function borrowerSnapshot(loans: { status: string; currency?: string; interest_rate?: number | null; loan_schedule?: ScheduleBit[] }[]) {
   const today = manilaToday()
   const soon = addIsoDays(today, 7)
   const open = loans.filter(loan => OPEN_STATUSES.includes(loan.status))
@@ -64,12 +87,12 @@ export function borrowerSnapshot(loans: { status: string; currency?: string; loa
   let dueSoon = 0
   for (const loan of open) {
     if (currency && loan.currency && loan.currency !== currency) continue
-    const balance = loanBalance(loan.loan_schedule)
-    owed += balance.remaining
-    paid += balance.paid
-    if (!balance.nextDue) continue
-    if (balance.nextDue < today) overdue += balance.remaining
-    else if (balance.nextDue <= soon) dueSoon += balance.remaining
+    const summary = borrowerLoanSummary(loan, today)
+    owed += summary.payoffToday
+    paid += summary.paid
+    if (!summary.nextDue) continue
+    if (summary.nextDue.date < today) overdue += summary.overdue?.amount ?? summary.payoffToday
+    else if (summary.nextDue.date <= soon) dueSoon += summary.nextDue.amount
   }
   return { owed, paid, overdue, dueSoon, openCount: open.length, currency }
 }

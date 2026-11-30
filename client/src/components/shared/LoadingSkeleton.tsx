@@ -38,3 +38,16 @@ export function LoadingSkeleton({ lines = 3, className }: Props) {
     </div>
   )
 }
+
+export function LoanSummarySkeleton() {
+  return (
+    <div className="card-base p-5 flex items-center gap-4">
+      <div className="h-24 w-24 shrink-0 animate-pulse rounded-full bg-muted" />
+      <div className="flex-1 space-y-2">
+        <Skeleton className="h-3 w-1/3" />
+        <Skeleton className="h-8 w-1/2" />
+        <Skeleton className="h-3 w-2/3" />
+      </div>
+    </div>
+  )
+}
