@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import api from '@/lib/api'
 import { formatCents, formatDate, formatPercent, useCurrencySymbol } from '@/lib/utils'
 import { StatusBadge } from '@/components/shared/StatusBadge'
@@ -14,7 +14,7 @@ import {
   interestExtensionError, lastOpenPrincipalDue, quoteAdvance, quoteAsOfToday, summarizeLoan,
 } from '@lendflow/shared'
 import { loanTitle } from '@/lib/loan-label'
-import { CheckCircle, Clock, AlertCircle, XCircle } from 'lucide-react'
+import { CalendarClock, CheckCircle, Clock, AlertCircle, XCircle } from 'lucide-react'
 import { Modal } from '@/components/shared/Modal'
 import { fileToReceiptDataUrl } from '@/lib/receipt'
 
@@ -45,13 +45,21 @@ export function ActiveLoanDetail() {
   const [cancelReason, setCancelReason] = useState(CANCEL_REASONS[0])
   const [cancelOther, setCancelOther] = useState('')
   const [extendDate, setExtendDate] = useState('')
-  const [showExtend, setShowExtend] = useState(false)
-  const [showPay, setShowPay] = useState(false)
+  const [extensionStep, setExtensionStep] = useState<'options' | 'request' | 'interest' | null>(null)
+  const extensionButton = useRef<HTMLButtonElement>(null)
   const [showPayFull, setShowPayFull] = useState(false)
   const [interestDueDate, setInterestDueDate] = useState('')
   const [payNote, setPayNote] = useState('')
   const [payReceipt, setPayReceipt] = useState<string | null>(null)
   const [receiptBusy, setReceiptBusy] = useState(false)
+
+  const closeExtension = () => {
+    setExtensionStep(null)
+    setInterestDueDate('')
+    setPayNote('')
+    setPayReceipt(null)
+    extensionButton.current?.focus()
+  }
 
   const { data: loanPayload, isLoading: loanLoading, isError: loanError, refetch: refetchLoan } = useQuery({
     queryKey: ['loan', id],
@@ -130,8 +138,7 @@ export function ActiveLoanDetail() {
       qc.invalidateQueries({ queryKey: ['loan-requests', id] })
       qc.invalidateQueries({ queryKey: ['borrower-requests'] })
       setExtendDate('')
-      setShowExtend(false)
-      setShowPay(false)
+      if (body.kind !== 'pay_in_full') closeExtension()
       setShowPayFull(false)
       setInterestDueDate('')
       setPayNote('')
@@ -155,8 +162,7 @@ export function ActiveLoanDetail() {
       qc.invalidateQueries({ queryKey: ['loan', id] })
       qc.invalidateQueries({ queryKey: ['loan-schedule', id] })
       qc.invalidateQueries({ queryKey: ['wallet'] })
-      setShowPay(false)
-      setInterestDueDate('')
+      closeExtension()
       toast.success('Interest paid. The principal due date moved.')
     },
     onError: (err: unknown) => {
@@ -314,25 +320,28 @@ export function ActiveLoanDetail() {
               : 0
             const extra = extraDays > 0 ? Math.round(principalLeft * (loan.interest_rate ?? 0) * extraDays / 365) : 0
             const instapay = loan.payment_channel === 'instapay'
+            const canRequestExtension = instapay && !pendingExtension
+            const canPayInterest = interestLeft > 0 && canExtendByPayingInterest && !(instapay && pendingInterest)
+            const validDue = currentPrincipalDue && !interestExtensionError(extensionRule, currentPrincipalDue, newInterestDue)
+            const rollDays = validDue ? daysBetween(currentPrincipalDue, newInterestDue) : 0
+            const earliestDue = currentPrincipalDue ? addCalendarDays(currentPrincipalDue, 1) : undefined
             return (
               <>
                 <div className="card-base p-5 space-y-4">
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    {pendingExtension ? (
-                      <p className="text-sm">Waiting for your lender to confirm {pendingExtension.requested_due_date ? formatDate(pendingExtension.requested_due_date) : 'the new date'}.</p>
-                    ) : (
-                      <button type="button" onClick={() => setShowExtend(true)} className="min-h-11 rounded-lg border px-4 text-sm font-medium">
-                        Request extension
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(canRequestExtension || canPayInterest) && (
+                      <button
+                        ref={extensionButton}
+                        type="button"
+                        aria-label="Loan extension options"
+                        title="Loan extension options"
+                        aria-haspopup="dialog"
+                        onClick={() => setExtensionStep('options')}
+                        className="inline-flex size-11 items-center justify-center rounded-lg border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <CalendarClock className="size-5" aria-hidden="true" />
                       </button>
                     )}
-                    {interestLeft > 0 && (instapay && pendingInterest ? (
-                      <p className="text-sm">Waiting for your lender to record {fmt(pendingInterest.amount ?? interestLeft)}.</p>
-                    ) : canExtendByPayingInterest && (
-                      <button type="button" onClick={() => setShowPay(true)} className="flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-lg border px-4 py-2 text-sm font-medium leading-tight">
-                        <span>Pay interest</span>
-                        <span className="num text-[11px] font-normal text-muted-foreground">{fmt(interestLeft)}</span>
-                      </button>
-                    ))}
                     {fullAmount > 0 && (instapay && pendingFull ? (
                       <p className="text-sm">Waiting for your lender to confirm the pay-off of {fmt(pendingFull.amount ?? fullAmount)}.</p>
                     ) : (
@@ -342,6 +351,12 @@ export function ActiveLoanDetail() {
                       </button>
                     ))}
                   </div>
+                  {pendingExtension && (
+                    <p className="text-sm">Waiting for your lender to confirm {pendingExtension.requested_due_date ? formatDate(pendingExtension.requested_due_date) : 'the new date'}.</p>
+                  )}
+                  {instapay && pendingInterest && (
+                    <p className="text-sm">Waiting for your lender to record {fmt(pendingInterest.amount ?? interestLeft)}.</p>
+                  )}
                   {today && (
                     <p className="text-sm text-muted-foreground">
                       If paid today, interest {fmt(today.interest_today)} and the full payment is {fmt(today.payment_today)}.
@@ -353,36 +368,6 @@ export function ActiveLoanDetail() {
                     </p>
                   )}
                 </div>
-                <Modal open={showExtend} onClose={() => setShowExtend(false)} labelledBy="extend-title">
-                  <h2 id="extend-title" className="font-serif text-[27px] leading-tight tracking-tight">Request an extension</h2>
-                  <p className="mt-2 text-[13.5px] text-muted-foreground">
-                    The principal stays. Extra days add interest, and your lender confirms the new date.
-                    {last ? ` The current full payment is due ${formatDate(last.due_date)}.` : ''}
-                  </p>
-                  <label className="caps mt-6 block" htmlFor="extend-date">New due date</label>
-                  <input
-                    id="extend-date"
-                    type="date"
-                    value={extendDate}
-                    min={last?.due_date}
-                    onChange={e => setExtendDate(e.target.value)}
-                    className="mt-2 min-h-11 w-full border border-border bg-background px-3 text-sm"
-                  />
-                  {extraDays > 0 && (
-                    <p className="mt-3 text-sm">{extraDays} more days adds {fmt(extra)} of interest.</p>
-                  )}
-                  <div className="mt-6 flex items-center gap-4">
-                    <button type="button" onClick={() => setShowExtend(false)} className="min-h-12 px-1.5 text-sm font-semibold">Cancel</button>
-                    <button
-                      type="button"
-                      disabled={ask.isPending || extraDays <= 0}
-                      onClick={() => ask.mutate({ kind: 'extension', due_date: extendDate })}
-                      className="button-primary flex-1"
-                    >
-                      {ask.isPending ? 'Sending…' : 'Request extension'}
-                    </button>
-                  </div>
-                </Modal>
                 <Modal open={showPayFull && fullAmount > 0} onClose={() => setShowPayFull(false)} labelledBy="pay-full-title">
                   <h2 id="pay-full-title" className="font-serif text-[27px] leading-tight tracking-tight">Pay now</h2>
                   <p className="caps mt-6">Payment if today</p>
@@ -449,86 +434,146 @@ export function ActiveLoanDetail() {
                     </button>
                   </div>
                 </Modal>
-                {(() => {
-                  const validDue = currentPrincipalDue && !interestExtensionError(extensionRule, currentPrincipalDue, newInterestDue)
-                  const rollDays = validDue ? daysBetween(currentPrincipalDue, newInterestDue) : 0
-                  const earliestDue = currentPrincipalDue ? addCalendarDays(currentPrincipalDue, 1) : undefined
-                  return (
-                <Modal open={showPay && interestLeft > 0 && canExtendByPayingInterest} onClose={() => { setShowPay(false); setInterestDueDate('') }} labelledBy="pay-now-title">
-                  <h2 id="pay-now-title" className="font-serif text-[27px] leading-tight tracking-tight">Pay interest</h2>
-                  <p className="mt-2 text-[13.5px] text-muted-foreground">
-                    Pays the interest through today and moves the principal of {fmt(principalLeft)} to a later due date.
-                    {instapay ? ' Your lender records it when the money arrives.' : ''}
-                  </p>
-                  <p className="caps mt-6">Interest</p>
-                  <p className="num mt-2 text-[44px] leading-none">{fmt(interestLeft)}</p>
-                  {fixedDue ? (
-                    <p className="mt-6 text-sm">New due date: {formatDate(fixedDue)}</p>
+                <Modal open={extensionStep !== null} onClose={closeExtension} labelledBy="extension-action-title">
+                  {extensionStep === 'request' && canRequestExtension ? (
+                    <>
+                      <h2 id="extension-action-title" className="font-serif text-[27px] leading-tight tracking-tight">Request an extension</h2>
+                      <p className="mt-2 text-[13.5px] text-muted-foreground">
+                        The principal stays. Extra days add interest, and your lender confirms the new date.
+                        {last ? ` The current full payment is due ${formatDate(last.due_date)}.` : ''}
+                      </p>
+                      <label className="caps mt-6 block" htmlFor="extend-date">New due date</label>
+                      <input
+                        id="extend-date"
+                        type="date"
+                        autoFocus
+                        value={extendDate}
+                        min={last?.due_date}
+                        onChange={e => setExtendDate(e.target.value)}
+                        className="mt-2 min-h-11 w-full border border-border bg-background px-3 text-sm"
+                      />
+                      {extraDays > 0 && (
+                        <p className="mt-3 text-sm">{extraDays} more days adds {fmt(extra)} of interest.</p>
+                      )}
+                      <div className="mt-6 flex items-center gap-4">
+                        <button type="button" onClick={() => setExtensionStep('options')} className="min-h-12 px-1.5 text-sm font-semibold">Back</button>
+                        <button
+                          type="button"
+                          disabled={ask.isPending || extraDays <= 0}
+                          onClick={() => ask.mutate({ kind: 'extension', due_date: extendDate })}
+                          className="button-primary flex-1"
+                        >
+                          {ask.isPending ? 'Sending…' : 'Request extension'}
+                        </button>
+                      </div>
+                    </>
+                  ) : extensionStep === 'interest' && canPayInterest ? (
+                    <>
+                      <h2 id="extension-action-title" className="font-serif text-[27px] leading-tight tracking-tight">Pay interest</h2>
+                      <p className="mt-2 text-[13.5px] text-muted-foreground">
+                        Pays the interest through today and moves the principal of {fmt(principalLeft)} to a later due date.
+                        {instapay ? ' Your lender records it when the money arrives.' : ''}
+                      </p>
+                      <p className="caps mt-6">Interest</p>
+                      <p className="num mt-2 text-[44px] leading-none">{fmt(interestLeft)}</p>
+                      {fixedDue ? (
+                        <p className="mt-6 text-sm">New due date: {formatDate(fixedDue)}</p>
+                      ) : (
+                        <>
+                          <label className="caps mt-6 block" htmlFor="interest-due-date">New due date</label>
+                          <input
+                            id="interest-due-date"
+                            type="date"
+                            autoFocus
+                            value={interestDueDate}
+                            min={earliestDue}
+                            onChange={e => setInterestDueDate(e.target.value)}
+                            className="mt-2 min-h-11 w-full border border-border bg-background px-3 text-sm"
+                          />
+                        </>
+                      )}
+                      {!fixedDue && rollDays > 0 && (
+                        <p className="mt-3 text-sm">Principal moves {rollDays} days, to {formatDate(newInterestDue)}.</p>
+                      )}
+                      {instapay && (
+                        <>
+                          <label className="caps mt-6 block" htmlFor="pay-interest-note">Note</label>
+                          <input
+                            id="pay-interest-note"
+                            value={payNote}
+                            onChange={e => setPayNote(e.target.value)}
+                            placeholder="Reference number, Messenger, GCash…"
+                            className="mt-2 min-h-11 w-full border border-border bg-background px-3 text-sm"
+                          />
+                          <label className="caps mt-5 block" htmlFor="pay-interest-receipt">Receipt</label>
+                          <input
+                            id="pay-interest-receipt"
+                            type="file"
+                            accept="image/*"
+                            className="mt-2 w-full text-sm"
+                            onChange={async e => {
+                              const file = e.target.files?.[0]
+                              if (!file) { setPayReceipt(null); return }
+                              setReceiptBusy(true)
+                              try {
+                                setPayReceipt(await fileToReceiptDataUrl(file))
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : 'Could not attach that image')
+                                setPayReceipt(null)
+                              } finally {
+                                setReceiptBusy(false)
+                              }
+                            }}
+                          />
+                          {payReceipt && <img src={payReceipt} alt="Receipt" className="mt-3 max-h-40 w-full border border-border object-contain" />}
+                        </>
+                      )}
+                      <div className="mt-6 flex items-center gap-4">
+                        <button type="button" autoFocus={Boolean(fixedDue)} onClick={() => { setExtensionStep('options'); setInterestDueDate(''); setPayNote(''); setPayReceipt(null) }} className="min-h-12 px-1.5 text-sm font-semibold">Back</button>
+                        <button
+                          type="button"
+                          disabled={receiptBusy || !validDue || (instapay ? ask.isPending : payInterest.isPending || (!instapay && (walletData?.available_balance ?? 0) < interestLeft))}
+                          onClick={() => instapay
+                            ? ask.mutate({ kind: 'interest_only', due_date: newInterestDue, note: payNote || undefined, receipt_url: payReceipt || undefined })
+                            : payInterest.mutate(newInterestDue)}
+                          className="button-primary flex-1"
+                        >
+                          {(instapay ? ask.isPending : payInterest.isPending) ? 'Sending…' : `Pay interest · ${fmt(interestLeft)}`}
+                        </button>
+                      </div>
+                    </>
                   ) : (
                     <>
-                      <label className="caps mt-6 block" htmlFor="interest-due-date">New due date</label>
-                      <input
-                        id="interest-due-date"
-                        type="date"
-                        value={interestDueDate}
-                        min={earliestDue}
-                        onChange={e => setInterestDueDate(e.target.value)}
-                        className="mt-2 min-h-11 w-full border border-border bg-background px-3 text-sm"
-                      />
+                      <h2 id="extension-action-title" className="font-serif text-[27px] leading-tight tracking-tight">Loan extension options</h2>
+                      <div className="mt-5 grid gap-2">
+                        {canPayInterest && (
+                          <button
+                            type="button"
+                            autoFocus
+                            onClick={() => setExtensionStep('interest')}
+                            className="flex min-h-11 items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm font-medium hover:bg-muted"
+                          >
+                            <span>Pay interest and extend</span>
+                            <span className="num text-muted-foreground">{fmt(interestLeft)}</span>
+                          </button>
+                        )}
+                        {canRequestExtension && (
+                          <button
+                            type="button"
+                            autoFocus={!canPayInterest}
+                            onClick={() => setExtensionStep('request')}
+                            className="min-h-11 rounded-lg border px-3 py-2 text-left text-sm font-medium hover:bg-muted"
+                          >
+                            Request extension
+                          </button>
+                        )}
+                      </div>
+                      <button type="button" onClick={closeExtension} className="mt-3 min-h-11 px-1.5 text-sm font-semibold">
+                        Cancel
+                      </button>
                     </>
                   )}
-                  {!fixedDue && rollDays > 0 && (
-                    <p className="mt-3 text-sm">Principal moves {rollDays} days, to {formatDate(newInterestDue)}.</p>
-                  )}
-                  {instapay && (
-                    <>
-                      <label className="caps mt-6 block" htmlFor="pay-interest-note">Note</label>
-                      <input
-                        id="pay-interest-note"
-                        value={payNote}
-                        onChange={e => setPayNote(e.target.value)}
-                        placeholder="Reference number, Messenger, GCash…"
-                        className="mt-2 min-h-11 w-full border border-border bg-background px-3 text-sm"
-                      />
-                      <label className="caps mt-5 block" htmlFor="pay-interest-receipt">Receipt</label>
-                      <input
-                        id="pay-interest-receipt"
-                        type="file"
-                        accept="image/*"
-                        className="mt-2 w-full text-sm"
-                        onChange={async e => {
-                          const file = e.target.files?.[0]
-                          if (!file) { setPayReceipt(null); return }
-                          setReceiptBusy(true)
-                          try {
-                            setPayReceipt(await fileToReceiptDataUrl(file))
-                          } catch (err) {
-                            toast.error(err instanceof Error ? err.message : 'Could not attach that image')
-                            setPayReceipt(null)
-                          } finally {
-                            setReceiptBusy(false)
-                          }
-                        }}
-                      />
-                      {payReceipt && <img src={payReceipt} alt="Receipt" className="mt-3 max-h-40 w-full border border-border object-contain" />}
-                    </>
-                  )}
-                  <div className="mt-6 flex items-center gap-4">
-                    <button type="button" onClick={() => { setShowPay(false); setInterestDueDate(''); setPayNote(''); setPayReceipt(null) }} className="min-h-12 px-1.5 text-sm font-semibold">Cancel</button>
-                    <button
-                      type="button"
-                      disabled={receiptBusy || !validDue || (instapay ? ask.isPending : payInterest.isPending || (!instapay && (walletData?.available_balance ?? 0) < interestLeft))}
-                      onClick={() => instapay
-                        ? ask.mutate({ kind: 'interest_only', due_date: newInterestDue, note: payNote || undefined, receipt_url: payReceipt || undefined })
-                        : payInterest.mutate(newInterestDue)}
-                      className="button-primary flex-1"
-                    >
-                      {(instapay ? ask.isPending : payInterest.isPending) ? 'Sending…' : `Pay interest · ${fmt(interestLeft)}`}
-                    </button>
-                  </div>
                 </Modal>
-                  )
-                })()}
               </>
             )
           })()}
