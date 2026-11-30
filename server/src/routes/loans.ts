@@ -3,7 +3,7 @@ import { supabaseAdmin } from '../lib/supabase'
 import { requireBorrower } from '../middleware/requireRole'
 import { assessCredit } from '../lib/credit-assessment'
 import { previewMonthlyPayment } from '../lib/amortization'
-import { quoteAdvance, quoteAsOfToday } from '@lendflow/shared'
+import { quoteAdvance, quoteAsOfToday, interestExtensionError, lastOpenPrincipalDue } from '@lendflow/shared'
 import { createNotification } from '../lib/notifications'
 import { CREDIT_GRADE_RATES } from '@lendflow/shared'
 import type { User } from '@lendflow/shared'
@@ -481,7 +481,7 @@ router.post('/:id/requests', requireBorrower, async (req: Request, res: Response
   const db = supabaseAdmin()
   const { data: loan } = await db
     .from('loans')
-    .select('id, borrower_id, status, interest_rate, payment_channel')
+    .select('id, borrower_id, status, interest_rate, payment_channel, interest_extension')
     .eq('id', req.params.id)
     .maybeSingle()
   if (!loan || loan.borrower_id !== user.id) { res.status(404).json({ error: 'Loan not found' }); return }
@@ -527,12 +527,11 @@ router.post('/:id/requests', requireBorrower, async (req: Request, res: Response
       res.status(400).json({ error: 'No interest is left on this loan' })
       return
     }
-    const last = open[open.length - 1]
-    const extraDays = Math.round((Date.parse(`${due_date}T00:00:00Z`) - Date.parse(`${last.due_date}T00:00:00Z`)) / 86400000)
-    if (extraDays <= 0) {
-      res.status(400).json({ error: 'The new due date has to be after the current due date' })
-      return
-    }
+    const currentDue = lastOpenPrincipalDue(open)
+    const error = currentDue
+      ? interestExtensionError(loan.interest_extension, currentDue, due_date ?? '')
+      : 'No principal is left to extend'
+    if (error) { res.status(400).json({ error }); return }
     amount = interestLeft
     requestedDue = due_date ?? null
   }

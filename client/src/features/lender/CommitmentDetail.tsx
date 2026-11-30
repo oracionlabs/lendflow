@@ -9,10 +9,11 @@ import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
 import { LOAN_PURPOSE_LABELS, partialAdvanceSavings, quoteAdvance } from '@lendflow/shared'
 import { ArrowLeft, TrendingUp, XCircle } from 'lucide-react'
 import { QrImage } from '@/components/shared/QrImage'
-import type { LoanScheduleItem } from '@lendflow/shared'
+import type { InterestExtension, LoanScheduleItem } from '@lendflow/shared'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 import { expectedFullPayment, PaidInFullDialog } from './PaidInFullDialog'
 import { BorrowerRequests } from './BorrowerRequests'
+import { InterestExtensionSettings } from './InterestExtensionSettings'
 
 const CANCEL_REASONS = [
   'Borrower requested cancellation',
@@ -53,6 +54,7 @@ interface CommitmentDetail {
     borrower_id?: string
     verification_mode?: 'formal' | 'manual'
     payment_channel?: 'wallet' | 'instapay'
+    interest_extension?: InterestExtension | null
     loan_kind?: 'cash' | 'product'
     product_name?: string | null
     verification_note?: string
@@ -200,6 +202,13 @@ export function CommitmentDetail() {
         <ArrowLeft className="h-4 w-4" /> Portfolio
       </Link>
       <BorrowerRequests loanId={loan.id} />
+      {Number(commitment.share_percent) === 100 && ['active', 'repaying'].includes(loan.status) && (
+        <InterestExtensionSettings
+          key={commitment.id}
+          commitmentId={commitment.id}
+          rule={loan.interest_extension}
+        />
+      )}
 
       {/* Header card */}
       <div className="card-base p-4 md:p-6 space-y-4">

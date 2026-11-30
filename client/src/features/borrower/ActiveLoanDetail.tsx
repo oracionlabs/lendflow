@@ -9,7 +9,10 @@ import { TableSkeleton, LoanSummarySkeleton } from '@/components/shared/LoadingS
 import { LoanSummaryCard } from './LoanSummaryCard'
 import { toast } from 'sonner'
 import type { Loan, LoanScheduleItem } from '@lendflow/shared'
-import { quoteAdvance, quoteAsOfToday, summarizeLoan } from '@lendflow/shared'
+import {
+  addCalendarDays, daysBetween, fixedInterestExtensionDate,
+  interestExtensionError, lastOpenPrincipalDue, quoteAdvance, quoteAsOfToday, summarizeLoan,
+} from '@lendflow/shared'
 import { loanTitle } from '@/lib/loan-label'
 import { CheckCircle, Clock, AlertCircle, XCircle } from 'lucide-react'
 import { Modal } from '@/components/shared/Modal'
@@ -297,6 +300,11 @@ export function ActiveLoanDetail() {
             const interestLeft = today?.interest_today ?? 0
             const principalLeft = today?.principal ?? open.reduce((sum, row) => sum + Math.max(0, row.principal_due - row.principal_paid), 0)
             const last = open[open.length - 1]
+            const currentPrincipalDue = lastOpenPrincipalDue(open)
+            const extensionRule = loan.interest_extension
+            const fixedDue = currentPrincipalDue ? fixedInterestExtensionDate(extensionRule, currentPrincipalDue) : null
+            const newInterestDue = fixedDue ?? interestDueDate
+            const canExtendByPayingInterest = Boolean(currentPrincipalDue) && extensionRule?.mode !== 'disabled'
             const pendingExtension = asks?.find(row => row.kind === 'extension' && row.status === 'pending')
             const pendingInterest = asks?.find(row => row.kind === 'interest_only' && row.status === 'pending')
             const pendingFull = asks?.find(row => row.kind === 'pay_in_full' && row.status === 'pending')
@@ -319,7 +327,7 @@ export function ActiveLoanDetail() {
                     )}
                     {interestLeft > 0 && (instapay && pendingInterest ? (
                       <p className="text-sm">Waiting for your lender to record {fmt(pendingInterest.amount ?? interestLeft)}.</p>
-                    ) : (
+                    ) : canExtendByPayingInterest && (
                       <button type="button" onClick={() => setShowPay(true)} className="flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-lg border px-4 py-2 text-sm font-medium leading-tight">
                         <span>Pay interest</span>
                         <span className="num text-[11px] font-normal text-muted-foreground">{fmt(interestLeft)}</span>
@@ -442,11 +450,11 @@ export function ActiveLoanDetail() {
                   </div>
                 </Modal>
                 {(() => {
-                  const rollDays = interestDueDate && last
-                    ? Math.round((Date.parse(`${interestDueDate}T00:00:00Z`) - Date.parse(`${last.due_date}T00:00:00Z`)) / 86400000)
-                    : 0
+                  const validDue = currentPrincipalDue && !interestExtensionError(extensionRule, currentPrincipalDue, newInterestDue)
+                  const rollDays = validDue ? daysBetween(currentPrincipalDue, newInterestDue) : 0
+                  const earliestDue = currentPrincipalDue ? addCalendarDays(currentPrincipalDue, 1) : undefined
                   return (
-                <Modal open={showPay && interestLeft > 0} onClose={() => { setShowPay(false); setInterestDueDate('') }} labelledBy="pay-now-title">
+                <Modal open={showPay && interestLeft > 0 && canExtendByPayingInterest} onClose={() => { setShowPay(false); setInterestDueDate('') }} labelledBy="pay-now-title">
                   <h2 id="pay-now-title" className="font-serif text-[27px] leading-tight tracking-tight">Pay interest</h2>
                   <p className="mt-2 text-[13.5px] text-muted-foreground">
                     Pays the interest through today and moves the principal of {fmt(principalLeft)} to a later due date.
@@ -454,17 +462,23 @@ export function ActiveLoanDetail() {
                   </p>
                   <p className="caps mt-6">Interest</p>
                   <p className="num mt-2 text-[44px] leading-none">{fmt(interestLeft)}</p>
-                  <label className="caps mt-6 block" htmlFor="interest-due-date">New due date</label>
-                  <input
-                    id="interest-due-date"
-                    type="date"
-                    value={interestDueDate}
-                    min={last?.due_date}
-                    onChange={e => setInterestDueDate(e.target.value)}
-                    className="mt-2 min-h-11 w-full border border-border bg-background px-3 text-sm"
-                  />
-                  {rollDays > 0 && (
-                    <p className="mt-3 text-sm">Principal moves {rollDays} days, to {formatDate(interestDueDate)}.</p>
+                  {fixedDue ? (
+                    <p className="mt-6 text-sm">New due date: {formatDate(fixedDue)}</p>
+                  ) : (
+                    <>
+                      <label className="caps mt-6 block" htmlFor="interest-due-date">New due date</label>
+                      <input
+                        id="interest-due-date"
+                        type="date"
+                        value={interestDueDate}
+                        min={earliestDue}
+                        onChange={e => setInterestDueDate(e.target.value)}
+                        className="mt-2 min-h-11 w-full border border-border bg-background px-3 text-sm"
+                      />
+                    </>
+                  )}
+                  {!fixedDue && rollDays > 0 && (
+                    <p className="mt-3 text-sm">Principal moves {rollDays} days, to {formatDate(newInterestDue)}.</p>
                   )}
                   {instapay && (
                     <>
@@ -503,10 +517,10 @@ export function ActiveLoanDetail() {
                     <button type="button" onClick={() => { setShowPay(false); setInterestDueDate(''); setPayNote(''); setPayReceipt(null) }} className="min-h-12 px-1.5 text-sm font-semibold">Cancel</button>
                     <button
                       type="button"
-                      disabled={receiptBusy || rollDays <= 0 || (instapay ? ask.isPending : payInterest.isPending || (!instapay && (walletData?.available_balance ?? 0) < interestLeft))}
+                      disabled={receiptBusy || !validDue || (instapay ? ask.isPending : payInterest.isPending || (!instapay && (walletData?.available_balance ?? 0) < interestLeft))}
                       onClick={() => instapay
-                        ? ask.mutate({ kind: 'interest_only', due_date: interestDueDate, note: payNote || undefined, receipt_url: payReceipt || undefined })
-                        : payInterest.mutate(interestDueDate)}
+                        ? ask.mutate({ kind: 'interest_only', due_date: newInterestDue, note: payNote || undefined, receipt_url: payReceipt || undefined })
+                        : payInterest.mutate(newInterestDue)}
                       className="button-primary flex-1"
                     >
                       {(instapay ? ask.isPending : payInterest.isPending) ? 'Sending…' : `Pay interest · ${fmt(interestLeft)}`}

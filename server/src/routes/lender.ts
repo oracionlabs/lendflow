@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express'
 import { supabaseAdmin } from '../lib/supabase'
 import { assessCredit } from '../lib/credit-assessment'
 import { ensureLoanAccess } from '../lib/loan-access'
-import { applyTodayInterest, partialAdvanceSavings, quoteAdvance } from '@lendflow/shared'
+import { applyTodayInterest, partialAdvanceSavings, quoteAdvance, parseInterestExtension } from '@lendflow/shared'
 import { createNotification } from '../lib/notifications'
 import { planInterestRoll } from '../lib/roll-due'
 
@@ -128,7 +128,7 @@ router.get('/commitments/:id', async (req: Request, res: Response): Promise<void
         ai_credit_grade, admin_override_grade, ai_reasoning, ai_risk_factors,
         status, first_payment_date, maturity_date, amount_requested, approved_amount,
         monthly_payment, total_repayment, currency, borrower_id,
-        verification_mode, payment_channel, verification_note, loan_kind, product_name
+        verification_mode, payment_channel, verification_note, loan_kind, product_name, interest_extension
       )
     `)
     .eq('id', req.params.id)
@@ -137,6 +137,34 @@ router.get('/commitments/:id', async (req: Request, res: Response): Promise<void
 
   if (error) { res.status(404).json({ error: 'Commitment not found' }); return }
   res.json({ commitment: data })
+})
+
+router.put('/commitments/:id/interest-extension', async (req: Request, res: Response): Promise<void> => {
+  const rule = parseInterestExtension(req.body)
+  if (!rule) { res.status(400).json({ error: 'Choose a valid extension option and duration' }); return }
+
+  const db = supabaseAdmin()
+  const { data: commitment, error } = await db.from('funding_commitments')
+    .select('loan_id, share_percent')
+    .eq('id', req.params.id)
+    .eq('lender_id', res.locals.user.id)
+    .maybeSingle()
+  if (error) { res.status(500).json({ error: error.message }); return }
+  if (!commitment) { res.status(404).json({ error: 'Commitment not found' }); return }
+  if (Number(commitment.share_percent) !== 100) {
+    res.status(403).json({ error: 'Only the lender funding the full loan can change this option' })
+    return
+  }
+
+  const { data, error: updateError } = await db.from('loans')
+    .update({ interest_extension: rule })
+    .eq('id', commitment.loan_id)
+    .in('status', ['active', 'repaying'])
+    .select('interest_extension')
+    .maybeSingle()
+  if (updateError) { res.status(500).json({ error: updateError.message }); return }
+  if (!data) { res.status(400).json({ error: 'This loan is not open' }); return }
+  res.json(data)
 })
 
 router.get('/commitments/:id/yields', async (req: Request, res: Response): Promise<void> => {
@@ -1157,6 +1185,16 @@ router.post('/borrower-requests/:id/decide', async (req: Request, res: Response)
       res.status(400).json({ error: 'No interest is left on this loan' })
       return
     }
+    const due = request.requested_due_date
+    if (!due) {
+      res.status(400).json({ error: 'This request has no new due date' })
+      return
+    }
+    const roll = planInterestRoll(aligned.rows, due, Number(loan.interest_rate))
+    if ('error' in roll) {
+      res.status(400).json({ error: roll.error })
+      return
+    }
     const interestDelta = aligned.quote.interest_today - aligned.quote.scheduled_interest
     for (const row of aligned.rows) {
       const before = open.find(item => item.id === row.id)
@@ -1193,21 +1231,6 @@ router.post('/borrower-requests/:id/decide', async (req: Request, res: Response)
     }
     if (interestRecorded <= 0) {
       res.status(400).json({ error: 'No interest is left on this loan' })
-      return
-    }
-    const due = request.requested_due_date
-    if (!due) {
-      res.status(400).json({ error: 'This request has no new due date' })
-      return
-    }
-    const { data: afterPay } = await db
-      .from('loan_schedule')
-      .select('*')
-      .eq('loan_id', request.loan_id)
-      .order('installment_number', { ascending: true })
-    const roll = planInterestRoll((afterPay ?? []).filter(row => !['paid', 'waived'].includes(row.status)), due, Number(loan.interest_rate))
-    if ('error' in roll) {
-      res.status(400).json({ error: roll.error })
       return
     }
     for (const row of roll.updates) {

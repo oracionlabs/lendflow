@@ -1,4 +1,4 @@
-import { daysBetween, manilaToday } from '@lendflow/shared'
+import { addCalendarDays, daysBetween, manilaToday } from '@lendflow/shared'
 
 export interface RollRow {
   id: string
@@ -25,9 +25,7 @@ export function planInterestRoll(open: RollRow[], newDue: string, annualRate: nu
   const periodDays = Math.max(0, daysBetween(asOf, newDue))
   const newInterest = Math.round(principal * rate * periodDays / 365)
   const updates = stillOpen.map(row => {
-    const shifted = new Date(`${row.due_date}T00:00:00`)
-    shifted.setDate(shifted.getDate() + extraDays)
-    const due = shifted.toISOString().split('T')[0]
+    const due = addCalendarDays(row.due_date, extraDays)
     const isLast = row.id === last.id
     return {
       id: row.id,

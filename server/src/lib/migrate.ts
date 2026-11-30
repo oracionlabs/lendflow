@@ -16,8 +16,6 @@ export async function runMigrations() {
     return;
   }
 
-  console.log(url);
-
   const isLocal = url.includes("localhost") || url.includes("127.0.0.1");
   const client = new Client({
     connectionString: url,

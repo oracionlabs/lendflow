@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express'
 import { supabaseAdmin } from '../lib/supabase'
-import { applyTodayInterest, quoteAdvance } from '@lendflow/shared'
+import { applyTodayInterest, interestExtensionError, lastOpenPrincipalDue, quoteAdvance } from '@lendflow/shared'
 import { planInterestRoll } from '../lib/roll-due'
 
 function reduceScheduleInterest(
@@ -159,7 +159,7 @@ router.post('/:loanId/payments', async (req: Request, res: Response): Promise<vo
     const db = supabaseAdmin()
     const { data: loan } = await db
       .from('loans')
-      .select('borrower_id, status, payment_channel, interest_rate, total_repayment')
+      .select('borrower_id, status, payment_channel, interest_rate, total_repayment, interest_extension')
       .eq('id', req.params.loanId)
       .single()
     if (!loan || loan.borrower_id !== user.id) { res.status(404).json({ error: 'Loan not found' }); return }
@@ -178,10 +178,21 @@ router.post('/:loanId/payments', async (req: Request, res: Response): Promise<vo
       .eq('loan_id', req.params.loanId)
       .order('installment_number', { ascending: true })
     const open = (schedule ?? []).filter(row => !['paid', 'waived'].includes(row.status))
+    const currentDue = lastOpenPrincipalDue(open)
+    const extensionError = currentDue
+      ? interestExtensionError(loan.interest_extension, currentDue, due_date)
+      : 'No principal is left to extend'
+    if (extensionError) { res.status(400).json({ error: extensionError }); return }
     const aligned = applyTodayInterest(open, Number(loan.interest_rate ?? 0))
     if (!aligned || aligned.quote.interest_today <= 0) { res.status(400).json({ error: 'No interest is left on this loan' }); return }
+    const roll = planInterestRoll(aligned.rows, due_date, Number(loan.interest_rate ?? 0))
+    if ('error' in roll) { res.status(400).json({ error: roll.error }); return }
     const interestLeft = aligned.quote.interest_today
     const interestDelta = aligned.quote.interest_today - aligned.quote.scheduled_interest
+    const { data: wallet } = await db.from('wallets').select('id, available_balance').eq('user_id', user.id).single()
+    if (!wallet || wallet.available_balance < interestLeft) {
+      res.status(400).json({ error: 'Insufficient wallet balance' }); return
+    }
     for (const row of aligned.rows) {
       const before = open.find(item => item.id === row.id)
       if (!before || before.interest_due === row.interest_due) continue
@@ -189,10 +200,6 @@ router.post('/:loanId/payments', async (req: Request, res: Response): Promise<vo
         interest_due: row.interest_due,
         total_due: row.total_due,
       }).eq('id', row.id)
-    }
-    const { data: wallet } = await db.from('wallets').select('id, available_balance').eq('user_id', user.id).single()
-    if (!wallet || wallet.available_balance < interestLeft) {
-      res.status(400).json({ error: 'Insufficient wallet balance' }); return
     }
     const { error: debitError } = await db.from('wallets').update({
       available_balance: wallet.available_balance - interestLeft,
@@ -222,15 +229,6 @@ router.post('/:loanId/payments', async (req: Request, res: Response): Promise<vo
         paid_at: new Date().toISOString(),
         payment_note: 'Interest only',
       }).eq('id', row.id)
-    }
-    const { data: afterPay } = await db
-      .from('loan_schedule')
-      .select('*')
-      .eq('loan_id', req.params.loanId)
-      .order('installment_number', { ascending: true })
-    const roll = planInterestRoll((afterPay ?? []).filter(row => !['paid', 'waived'].includes(row.status)), due_date, Number(loan.interest_rate ?? 0))
-    if ('error' in roll) {
-      res.status(400).json({ error: roll.error }); return
     }
     for (const row of roll.updates) {
       await db.from('loan_schedule').update({

@@ -1,3 +1,4 @@
+import type { InterestExtension } from '../interest-extension'
 export type LoanStatus =
   | 'draft'
   | 'submitted'
@@ -37,6 +38,7 @@ export interface Loan {
   currency?: string
   verification_mode?: 'formal' | 'manual'
   payment_channel?: 'wallet' | 'instapay'
+  interest_extension?: InterestExtension | null
   loan_kind?: 'cash' | 'product'
   product_name?: string | null
   repayment_type?: import('./package.types').RepaymentType
