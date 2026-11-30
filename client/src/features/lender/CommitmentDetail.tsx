@@ -202,13 +202,6 @@ export function CommitmentDetail() {
         <ArrowLeft className="h-4 w-4" /> Portfolio
       </Link>
       <BorrowerRequests loanId={loan.id} />
-      {Number(commitment.share_percent) === 100 && ['active', 'repaying'].includes(loan.status) && (
-        <InterestExtensionSettings
-          key={commitment.id}
-          commitmentId={commitment.id}
-          rule={loan.interest_extension}
-        />
-      )}
 
       {/* Header card */}
       <div className="card-base p-4 md:p-6 space-y-4">
@@ -224,9 +217,18 @@ export function CommitmentDetail() {
               Funded {formatDate(commitment.funded_at)} · {loan.repayment_type === 'dated' ? `${schedule?.length ?? loan.term_months} dates` : `${loan.term_months}mo`} · {loan.repayment_type === 'dated' && !loan.interest_rate ? 'No interest' : formatPercent(loan.interest_rate)}
             </p>
           </div>
-          <div className="text-right flex-shrink-0">
-            <p className="text-xl font-bold">{fmt(commitment.amount)}</p>
-            <p className="text-xs text-muted-foreground">{commitment.share_percent.toFixed(2)}% share</p>
+          <div className="flex shrink-0 flex-wrap items-start justify-end gap-2">
+            <div className="text-right flex-shrink-0">
+              <p className="text-xl font-bold">{fmt(commitment.amount)}</p>
+              <p className="text-xs text-muted-foreground">{commitment.share_percent.toFixed(2)}% share</p>
+            </div>
+            {Number(commitment.share_percent) === 100 && ['active', 'repaying'].includes(loan.status) && (
+              <InterestExtensionSettings
+                key={commitment.id}
+                commitmentId={commitment.id}
+                rule={loan.interest_extension}
+              />
+            )}
           </div>
         </div>
 
