@@ -1,13 +1,13 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useParams, Link } from 'react-router-dom'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import api from '@/lib/api'
 import { toast } from 'sonner'
 import { formatCents, formatDate, formatPercent, getCurrencySymbol } from '@/lib/utils'
 import { CreditGradeBadge } from '@/components/shared/CreditGradeBadge'
 import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
 import { LOAN_PURPOSE_LABELS, partialAdvanceSavings, quoteAdvance, quoteExtensionInterest } from '@lendflow/shared'
-import { ArrowLeft, TrendingUp, XCircle } from 'lucide-react'
+import { ArrowLeft, Info, Share2, TrendingUp, XCircle } from 'lucide-react'
 import { QrImage } from '@/components/shared/QrImage'
 import type { InterestExtension, LoanScheduleItem } from '@lendflow/shared'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
@@ -74,6 +74,12 @@ interface YieldDistribution {
 export function CommitmentDetail() {
   const { id } = useParams<{ id: string }>()
   const qc = useQueryClient()
+  const [loanInfo, setLoanInfo] = useState<'share' | 'terms' | null>(null)
+  const infoTrigger = useRef<HTMLButtonElement | null>(null)
+  const closeLoanInfo = () => {
+    setLoanInfo(null)
+    infoTrigger.current?.focus()
+  }
   const [showCancel, setShowCancel] = useState(false)
   const [partialAmount, setPartialAmount] = useState('')
   const [extendDate, setExtendDate] = useState('')
@@ -203,6 +209,7 @@ export function CommitmentDetail() {
   const canRecord = tracked && fullQuote.expected > 0 && !TERMINAL.includes(loan.status)
   const advanceQuote = quoteAdvance(schedule ?? [], loan.interest_rate ?? 0)
   const canAdvance = Boolean(advanceQuote && advanceQuote.interest_saved > 0)
+  const iconButtonClass = 'inline-flex size-11 shrink-0 items-center justify-center rounded-lg border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
   const actionClass = 'min-h-11 rounded-lg border px-3 text-sm font-medium hover:bg-muted'
   const closePaymentAction = () => {
     if (markPaid.isPending || extendDue.isPending) return
@@ -232,18 +239,30 @@ export function CommitmentDetail() {
               Funded {formatDate(commitment.funded_at)} · {loan.repayment_type === 'dated' ? `${schedule?.length ?? loan.term_months} dates` : `${loan.term_months}mo`} · {loan.repayment_type === 'dated' && !loan.interest_rate ? 'No interest' : formatPercent(loan.interest_rate)}
             </p>
           </div>
-          <div className="flex shrink-0 flex-wrap items-start justify-end gap-2">
+          <div className="flex shrink-0 flex-col items-end gap-2">
             <div className="text-right flex-shrink-0">
               <p className="text-xl font-bold">{fmt(commitment.amount)}</p>
               <p className="text-xs text-muted-foreground">{commitment.share_percent.toFixed(2)}% share</p>
             </div>
-            {Number(commitment.share_percent) === 100 && ['active', 'repaying'].includes(loan.status) && (
-              <InterestExtensionSettings
-                key={commitment.id}
-                commitmentId={commitment.id}
-                rule={loan.interest_extension}
-              />
-            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              {access?.access_token && (
+                <button type="button" className={iconButtonClass} aria-label="Share loan" title="Share loan" aria-haspopup="dialog"
+                  onClick={event => { infoTrigger.current = event.currentTarget; setLoanInfo('share') }}>
+                  <Share2 className="size-5" aria-hidden="true" />
+                </button>
+              )}
+              <button type="button" className={iconButtonClass} aria-label="Loan terms" title="Loan terms" aria-haspopup="dialog"
+                onClick={event => { infoTrigger.current = event.currentTarget; setLoanInfo('terms') }}>
+                <Info className="size-5" aria-hidden="true" />
+              </button>
+              {Number(commitment.share_percent) === 100 && ['active', 'repaying'].includes(loan.status) && (
+                <InterestExtensionSettings
+                  key={commitment.id}
+                  commitmentId={commitment.id}
+                  rule={loan.interest_extension}
+                />
+              )}
+            </div>
           </div>
         </div>
 
@@ -339,24 +358,35 @@ export function CommitmentDetail() {
         )}
       </div>
 
-      {access?.access_token && (
-        <section className="card-base p-4 space-y-3">
-          <h2 className="font-semibold text-sm">Share with the borrower</h2>
-          <p className="text-xs text-muted-foreground">
-            {loan.verification_mode === 'manual'
-              ? 'Documents are waived. You verified this person yourself.'
-              : 'Send this link or QR so they can open the loan on their phone.'}
-            {loan.payment_channel === 'instapay' ? ' Payments stay on your InstaPay QR. Record them here when the money arrives.' : ''}
-          </p>
-          <QrImage value={`${window.location.origin}/track/${access.access_token}`} caption="Borrower access QR" />
-          <button
-            type="button"
-            onClick={() => navigator.clipboard.writeText(`${window.location.origin}/track/${access.access_token}`).then(() => toast.success('Link copied'))}
-            className="min-h-11 rounded-lg border px-4 text-sm font-medium hover:bg-muted"
-          >
-            Copy link
-          </button>
-        </section>
+      {loanInfo === 'share' && access?.access_token && (
+        <Modal open onClose={closeLoanInfo} labelledBy="share-loan-title">
+          <div className="space-y-3">
+            <h2 id="share-loan-title" className="font-serif text-[27px]">Share with the borrower</h2>
+            <p className="text-xs text-muted-foreground">
+              {loan.verification_mode === 'manual'
+                ? 'Documents are waived. You verified this person yourself.'
+                : 'Send this link or QR so they can open the loan on their phone.'}
+              {loan.payment_channel === 'instapay' ? ' Payments stay on your InstaPay QR. Record them here when the money arrives.' : ''}
+            </p>
+            <QrImage value={`${window.location.origin}/track/${access.access_token}`} caption="Borrower access QR" />
+            <button
+              type="button"
+              autoFocus
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(`${window.location.origin}/track/${access.access_token}`)
+                  toast.success('Link copied')
+                } catch {
+                  toast.error('Could not copy the loan link')
+                }
+              }}
+              className="min-h-11 rounded-lg border px-4 text-sm font-medium hover:bg-muted"
+            >
+              Copy link
+            </button>
+            <button type="button" onClick={closeLoanInfo} className="ml-2 min-h-11 px-3 text-sm font-semibold">Close</button>
+          </div>
+        </Modal>
       )}
 
       {tracked && (
@@ -493,10 +523,9 @@ export function CommitmentDetail() {
         </Modal>
       )}
 
-      {/* Loan terms + credit — stack on mobile, side by side on desktop */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="card-base p-4">
-          <h2 className="font-semibold mb-3 text-sm">Loan Terms</h2>
+      {loanInfo === 'terms' && (
+        <Modal open onClose={closeLoanInfo} labelledBy="loan-terms-title">
+          <h2 id="loan-terms-title" className="mb-4 font-serif text-[27px]">Loan terms</h2>
           <div className="space-y-2.5">
             {[
               { label: 'Loan Amount', value: fmt(loan.approved_amount) },
@@ -513,16 +542,17 @@ export function CommitmentDetail() {
               </div>
             ))}
           </div>
-        </div>
+          <button type="button" autoFocus onClick={closeLoanInfo} className="mt-4 min-h-11 px-2 text-sm font-semibold">Close</button>
+        </Modal>
+      )}
 
-        {loan.ai_reasoning && (
-          <div className="card-base p-4">
-            <h2 className="font-semibold mb-3 text-sm">Credit Assessment</h2>
-            <CreditGradeBadge grade={grade} />
-            <p className="text-xs text-muted-foreground leading-relaxed mt-2 line-clamp-5">{loan.ai_reasoning}</p>
-          </div>
-        )}
-      </div>
+      {loan.ai_reasoning && (
+        <div className="card-base p-4">
+          <h2 className="font-semibold mb-3 text-sm">Credit Assessment</h2>
+          <CreditGradeBadge grade={grade} />
+          <p className="text-xs text-muted-foreground leading-relaxed mt-2 line-clamp-5">{loan.ai_reasoning}</p>
+        </div>
+      )}
 
       {/* Yield chart */}
       {chartData.length > 0 && (
