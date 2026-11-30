@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express'
 import { supabaseAdmin } from '../lib/supabase'
 import { assessCredit } from '../lib/credit-assessment'
 import { ensureLoanAccess } from '../lib/loan-access'
-import { addCalendarDays, applyTodayInterest, partialAdvanceSavings, quoteAdvance, parseInterestExtension, quoteExtensionInterest } from '@lendflow/shared'
+import { addCalendarDays, applyTodayInterest, isCalendarDate, partialAdvanceSavings, quoteAdvance, parseInterestExtension, quoteExtensionInterest } from '@lendflow/shared'
 import { createNotification } from '../lib/notifications'
 import { planInterestRoll } from '../lib/roll-due'
 
@@ -640,15 +640,17 @@ router.get('/loans/:loanId/access', async (req: Request, res: Response): Promise
   }
 })
 
-router.post('/loans/:loanId/instapay-payment', async (req: Request, res: Response): Promise<void> => {
+router.post(['/loans/:loanId/instapay-payment', '/loans/:loanId/record-payment'], async (req: Request, res: Response): Promise<void> => {
   const lender = res.locals.user
-  const { schedule_id, amount, mode, received_date, method, note: paymentNote } = req.body as {
+  const { schedule_id, amount, mode, received_date, method, note: paymentNote, extend_due_date, full_payoff } = req.body as {
     schedule_id?: string
     amount?: number
     mode?: 'partial' | 'full' | 'installment' | 'advance' | 'interest'
     received_date?: string
     method?: string
     note?: string
+    extend_due_date?: string
+    full_payoff?: boolean
   }
 
   const db = supabaseAdmin()
@@ -705,6 +707,38 @@ router.post('/loans/:loanId/instapay-payment', async (req: Request, res: Respons
   }
 
   const payMode = mode ?? (schedule_id ? 'installment' : 'partial')
+  if (payMode === 'full' && amount != null && amount !== outstanding) {
+    res.status(409).json({ error: 'The balance changed. Refresh the loan and check the amount again.' })
+    return
+  }
+  if (extend_due_date !== undefined) {
+    if (payMode !== 'partial' || schedule_id || typeof amount !== 'number' || !Number.isSafeInteger(amount) ||
+      amount <= 0 || amount >= outstanding || typeof extend_due_date !== 'string' || !isCalendarDate(extend_due_date)) {
+      res.status(400).json({ error: 'Enter a partial payment and a valid extension date' })
+      return
+    }
+    const receivedAt = typeof received_date === 'string' && isCalendarDate(received_date)
+      ? new Date(`${received_date}T04:00:00Z`).toISOString()
+      : new Date().toISOString()
+    const note = [
+      typeof method === 'string' ? method.trim().slice(0, 40) : '',
+      typeof paymentNote === 'string' ? paymentNote.trim().slice(0, 200) : '',
+    ].filter(Boolean).join(' · ')
+    const { data, error: extensionError } = await db.rpc('record_partial_payment_with_extension', {
+      p_lender_id: lender.id,
+      p_loan_id: req.params.loanId,
+      p_amount: amount,
+      p_new_due: extend_due_date,
+      p_received_at: receivedAt,
+      p_note: note || 'Partial payment and extension',
+    })
+    if (extensionError) {
+      res.status(extensionError.code === 'P0001' ? 400 : 500).json({ error: extensionError.message })
+      return
+    }
+    res.json(data)
+    return
+  }
   const interestLeft = targets.reduce((sum, row) => sum + Math.max(0, row.interest_due - (row.interest_paid ?? 0)), 0)
   if (payMode === 'interest' && interestLeft <= 0) {
     res.status(400).json({ error: 'No interest is left on this loan' })
@@ -717,6 +751,10 @@ router.post('/loans/:loanId/instapay-payment', async (req: Request, res: Respons
     const requested = amount == null ? (quote?.payoff_amount ?? 0) : Math.round(amount)
     if (!quote || requested <= 0) {
       res.status(400).json({ error: 'Enter the advance amount' })
+      return
+    }
+    if (full_payoff && requested !== quote.payoff_amount) {
+      res.status(409).json({ error: 'The early payoff changed. Refresh the loan and check the amount again.' })
       return
     }
     if (requested > quote.payoff_amount) {

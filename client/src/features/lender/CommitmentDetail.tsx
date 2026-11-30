@@ -14,6 +14,8 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { expectedFullPayment, PaidInFullDialog } from './PaidInFullDialog'
 import { BorrowerRequests } from './BorrowerRequests'
 import { InterestExtensionSettings } from './InterestExtensionSettings'
+import { RecordPaymentDialog, type PaymentInput } from './RecordPaymentDialog'
+import { Modal } from '@/components/shared/Modal'
 
 const CANCEL_REASONS = [
   'Borrower requested cancellation',
@@ -75,7 +77,7 @@ export function CommitmentDetail() {
   const [showCancel, setShowCancel] = useState(false)
   const [partialAmount, setPartialAmount] = useState('')
   const [extendDate, setExtendDate] = useState('')
-  const [confirmFull, setConfirmFull] = useState(false)
+  const [paymentAction, setPaymentAction] = useState<'record' | 'full' | 'advance' | 'extend' | LoanScheduleItem | null>(null)
   const [cancelReason, setCancelReason] = useState(CANCEL_REASONS[0])
   const [cancelOther, setCancelOther] = useState('')
 
@@ -108,17 +110,18 @@ export function CommitmentDetail() {
   })
 
   const markPaid = useMutation({
-    mutationFn: (body: { mode: 'partial' | 'full' | 'installment' | 'advance'; amount?: number; schedule_id?: string }) =>
-      api.post(`/api/lender/loans/${loanId}/instapay-payment`, body),
-    onSuccess: (res) => {
+    mutationFn: ({ payment, fromDialog = false }: { payment: PaymentInput; fromDialog?: boolean }) =>
+      api.post(`/api/lender/loans/${loanId}/${fromDialog ? 'record-payment' : 'instapay-payment'}`, payment),
+    onSuccess: (res, { payment }) => {
       qc.invalidateQueries({ queryKey: ['lender-schedule', loanId] })
       qc.invalidateQueries({ queryKey: ['commitment', id] })
       qc.invalidateQueries({ queryKey: ['commitment-yields', id] })
       qc.invalidateQueries({ queryKey: ['lender-commitments'] })
       setPartialAmount('')
-      setConfirmFull(false)
+      setPaymentAction(null)
       const saved = (res.data as { interest_saved?: number }).interest_saved ?? 0
-      toast.success(saved > 0 ? 'Advance payment recorded. Interest was recalculated.' : 'Payment recorded')
+      toast.success(payment.extend_due_date ? 'Payment recorded and due date extended'
+        : saved > 0 ? 'Advance payment recorded. Interest was recalculated.' : 'Payment recorded')
     },
     onError: (err: unknown) => {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? 'Could not record the payment'
@@ -133,6 +136,7 @@ export function CommitmentDetail() {
       qc.invalidateQueries({ queryKey: ['commitment', id] })
       qc.invalidateQueries({ queryKey: ['lender-commitments'] })
       setExtendDate('')
+      setPaymentAction(null)
       toast.success('Due date extended. The amount due includes the extra interest.')
     },
     onError: (err: unknown) => {
@@ -195,6 +199,17 @@ export function CommitmentDetail() {
   }, {})
   const chartData = Object.values(monthlyYields)
   const fullQuote = expectedFullPayment(schedule ?? [])
+  const tracked = loan.payment_channel === 'instapay' && Boolean(schedule?.length)
+  const canRecord = tracked && fullQuote.expected > 0 && !TERMINAL.includes(loan.status)
+  const advanceQuote = quoteAdvance(schedule ?? [], loan.interest_rate ?? 0)
+  const canAdvance = Boolean(advanceQuote && advanceQuote.interest_saved > 0)
+  const actionClass = 'min-h-11 rounded-lg border px-3 text-sm font-medium hover:bg-muted'
+  const closePaymentAction = () => {
+    if (markPaid.isPending || extendDue.isPending) return
+    setPaymentAction(null)
+    setPartialAmount('')
+    setExtendDate('')
+  }
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 pb-8">
@@ -262,6 +277,15 @@ export function CommitmentDetail() {
             <div className="h-2 rounded-full bg-primary transition-all" style={{ width: `${Math.min(100, yieldProgress)}%` }} />
           </div>
         </div>
+
+        {canRecord && (
+          <div className="flex flex-wrap gap-2" aria-label="Payment actions">
+            <button type="button" className="button-primary min-h-11 px-3" onClick={() => setPaymentAction('record')}>Record payment</button>
+            <button type="button" className={actionClass} onClick={() => setPaymentAction('full')}>Paid in full</button>
+            {canAdvance && <button type="button" className={actionClass} onClick={() => setPaymentAction('advance')}>Advance payment</button>}
+            <button type="button" className={actionClass} onClick={() => setPaymentAction('extend')}>Extend due date</button>
+          </div>
+        )}
 
         {/* Cancel button */}
         {!TERMINAL.includes(loan.status) && !showCancel && (
@@ -335,112 +359,11 @@ export function CommitmentDetail() {
         </section>
       )}
 
-      {loan.payment_channel === 'instapay' && !!schedule?.length && (
+      {tracked && (
         <section className="card-base p-4 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="font-semibold text-sm">{loan.loan_kind === 'product' ? 'Product payments' : 'Payments'}</h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Remaining {fmt(schedule.reduce((sum, row) => sum + Math.max(0, row.total_due - row.total_paid), 0))}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={markPaid.isPending || schedule.every(row => row.status === 'paid' || row.status === 'waived')}
-              onClick={() => setConfirmFull(true)}
-              className="min-h-11 shrink-0 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white disabled:opacity-50"
-            >
-              Paid in full
-            </button>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="number"
-              min="1"
-              value={partialAmount}
-              onChange={e => setPartialAmount(e.target.value)}
-              placeholder="Partial amount"
-              className="min-h-11 flex-1 rounded-lg border bg-background px-3 text-sm"
-            />
-            <button
-              type="button"
-              disabled={markPaid.isPending || !(Number(partialAmount) > 0)}
-              onClick={() => markPaid.mutate({ mode: 'partial', amount: Math.round(Number(partialAmount) * 100) })}
-              className="min-h-11 rounded-lg border px-4 text-sm font-medium hover:bg-muted disabled:opacity-50"
-            >
-              Record partial
-            </button>
-          </div>
-          {(() => {
-            const advance = quoteAdvance(schedule, loan.interest_rate ?? 0)
-            if (!advance || advance.days_early <= 0 || advance.interest_saved <= 0) return null
-            const typed = Math.round(Number(partialAmount) * 100)
-            const partialSaved = typed > 0 ? partialAdvanceSavings(schedule, loan.interest_rate ?? 0, typed) : 0
-            return (
-              <div className="space-y-2 rounded-lg bg-muted/60 px-3 py-3">
-                <p className="text-sm font-medium">Advance payment</p>
-                <p className="text-xs text-muted-foreground">
-                  Paying the rest today, {advance.days_early} days early, removes {fmt(advance.interest_saved)}. The amount due becomes {fmt(advance.payoff_amount)} instead of {fmt(advance.scheduled_amount)}.
-                </p>
-                {partialSaved > 0 && (
-                  <p className="text-xs">This partial payment removes {fmt(partialSaved)} of interest.</p>
-                )}
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <button
-                    type="button"
-                    disabled={markPaid.isPending}
-                    onClick={() => markPaid.mutate({ mode: 'advance' })}
-                    className="min-h-11 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
-                  >
-                    Record early payoff
-                  </button>
-                  <button
-                    type="button"
-                    disabled={markPaid.isPending || partialSaved <= 0}
-                    onClick={() => markPaid.mutate({ mode: 'advance', amount: typed })}
-                    className="min-h-11 rounded-lg border px-4 text-sm font-medium hover:bg-muted disabled:opacity-50"
-                  >
-                    Record advance partial
-                  </button>
-                </div>
-              </div>
-            )
-          })()}
-          {(() => {
-            const openRows = schedule.filter(row => row.status !== 'paid' && row.status !== 'waived')
-            const last = openRows[openRows.length - 1]
-            if (!last) return null
-            const principal = openRows.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
-            const { days: extraDays, interest: extra } = quoteExtensionInterest(principal, loan.interest_rate ?? 0, last.due_date, extendDate)
-            const stillOwed = openRows.reduce((sum, row) => sum + Math.max(0, row.total_due - row.total_paid), 0)
-            return (
-              <div className="space-y-2 border-t pt-3">
-                <p className="text-sm font-medium">Extend the full-payment date</p>
-                <p className="text-xs text-muted-foreground">Current full payment is due {formatDate(last.due_date)}. Extra days add interest on the remaining principal.</p>
-                <input
-                  type="date"
-                  value={extendDate}
-                  min={last.due_date}
-                  onChange={e => setExtendDate(e.target.value)}
-                  className="min-h-11 w-full rounded-lg border bg-background px-3 text-sm"
-                />
-                {extraDays > 0 && (
-                  <p className="text-xs">
-                    {extraDays} more days adds {fmt(extra)}. New amount due {fmt(stillOwed + extra)}.
-                  </p>
-                )}
-                <button
-                  type="button"
-                  disabled={extendDue.isPending || extraDays <= 0}
-                  onClick={() => extendDue.mutate()}
-                  className="min-h-11 rounded-lg border px-4 text-sm font-medium hover:bg-muted disabled:opacity-50"
-                >
-                  {extendDue.isPending ? 'Updating…' : 'Extend due date'}
-                </button>
-              </div>
-            )
-          })()}
-          {schedule.map(row => {
+          <h2 className="font-semibold text-sm">{loan.loan_kind === 'product' ? 'Product payments' : 'Payments'}</h2>
+          <p className="text-xs text-muted-foreground">Scheduled balance {fmt(fullQuote.expected)}</p>
+          {schedule?.map(row => {
             const owed = Math.max(0, row.total_due - row.total_paid)
             return (
               <div key={row.id} className="flex items-center justify-between gap-3 border-b py-2 last:border-0 text-sm">
@@ -450,31 +373,124 @@ export function CommitmentDetail() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="font-mono">{fmt(owed > 0 ? owed : row.total_due)}</span>
-                  {owed > 0 && (
+                  {canRecord && owed > 0 && (
                     <button
                       type="button"
                       disabled={markPaid.isPending}
-                      onClick={() => markPaid.mutate({ mode: 'installment', schedule_id: row.id })}
+                      onClick={() => setPaymentAction(row)}
                       className="min-h-11 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-50"
                     >
-                      This one
+                      Record installment
                     </button>
                   )}
                 </div>
               </div>
             )
           })}
-          <PaidInFullDialog
-            open={confirmFull}
-            currency={loan.currency}
-            expected={fullQuote.expected}
-            principal={fullQuote.principal}
-            interest={fullQuote.interest}
-            pending={markPaid.isPending}
-            onCancel={() => setConfirmFull(false)}
-            onConfirm={() => markPaid.mutate({ mode: 'full' })}
-          />
         </section>
+      )}
+
+      {paymentAction === 'record' && (
+        <RecordPaymentDialog rows={schedule ?? []} rate={loan.interest_rate} currency={loan.currency}
+          pending={markPaid.isPending} onClose={closePaymentAction} onRecord={payment => markPaid.mutate({ payment, fromDialog: true })} />
+      )}
+      <PaidInFullDialog
+        open={paymentAction === 'full'}
+        currency={loan.currency}
+        expected={fullQuote.expected}
+        principal={fullQuote.principal}
+        interest={fullQuote.interest}
+        pending={markPaid.isPending}
+        onCancel={closePaymentAction}
+        onConfirm={() => markPaid.mutate({ payment: { mode: 'full' } })}
+      />
+      <Modal open={paymentAction === 'advance'} onClose={closePaymentAction} labelledBy="advance-title">
+        {(() => {
+          const advance = advanceQuote
+          if (!advance || advance.days_early <= 0 || advance.interest_saved <= 0) return null
+          const typed = Math.round(Number(partialAmount) * 100)
+          const partialSaved = typed > 0 ? partialAdvanceSavings(schedule ?? [], loan.interest_rate ?? 0, typed) : 0
+          return (
+            <div className="space-y-3">
+              <h2 id="advance-title" className="font-serif text-[27px]">Advance payment</h2>
+              <p className="text-xs text-muted-foreground">
+                Paying the rest today, {advance.days_early} days early, removes {fmt(advance.interest_saved)}. The amount due becomes {fmt(advance.payoff_amount)} instead of {fmt(advance.scheduled_amount)}.
+              </p>
+              <label htmlFor="advance-amount" className="block text-sm">Partial amount</label>
+              <input id="advance-amount" type="number" min="0.01" step="0.01" value={partialAmount}
+                onChange={event => setPartialAmount(event.target.value)} className="min-h-11 w-full rounded-lg border bg-background px-3 text-sm" />
+              {partialSaved > 0 && (
+                <p className="text-xs">This partial payment removes {fmt(partialSaved)} of interest.</p>
+              )}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  disabled={markPaid.isPending}
+                  onClick={() => markPaid.mutate({ payment: { mode: 'advance' } })}
+                  className="min-h-11 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                >
+                  Record early payoff
+                </button>
+                <button
+                  type="button"
+                  disabled={markPaid.isPending || partialSaved <= 0 || typed >= advance.payoff_amount}
+                  onClick={() => markPaid.mutate({ payment: { mode: 'advance', amount: typed } })}
+                  className="min-h-11 rounded-lg border px-4 text-sm font-medium hover:bg-muted disabled:opacity-50"
+                >
+                  Record advance partial
+                </button>
+              </div>
+            </div>
+          )
+        })()}
+      </Modal>
+      <Modal open={paymentAction === 'extend'} onClose={closePaymentAction} labelledBy="extend-due-title">
+        {(() => {
+          const openRows = (schedule ?? []).filter(row => row.status !== 'paid' && row.status !== 'waived')
+          const last = openRows[openRows.length - 1]
+          if (!last) return null
+          const principal = openRows.reduce((sum, row) => sum + Math.max(0, row.principal_due - (row.principal_paid ?? 0)), 0)
+          const { days: extraDays, interest: extra } = quoteExtensionInterest(principal, loan.interest_rate ?? 0, last.due_date, extendDate)
+          const stillOwed = openRows.reduce((sum, row) => sum + Math.max(0, row.total_due - row.total_paid), 0)
+          return (
+            <div className="space-y-3">
+              <h2 id="extend-due-title" className="font-serif text-[27px]">Extend due date</h2>
+              <p className="text-xs text-muted-foreground">Current full payment is due {formatDate(last.due_date)}. Extra days add interest on the remaining principal.</p>
+              <input
+                type="date"
+                aria-label="New due date"
+                value={extendDate}
+                min={last.due_date}
+                onChange={e => setExtendDate(e.target.value)}
+                className="min-h-11 w-full rounded-lg border bg-background px-3 text-sm"
+              />
+              {extraDays > 0 && (
+                <p className="text-xs">
+                  {extraDays} more days adds {fmt(extra)}. New amount due {fmt(stillOwed + extra)}.
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={extendDue.isPending || extraDays <= 0}
+                onClick={() => extendDue.mutate()}
+                className="min-h-11 rounded-lg border px-4 text-sm font-medium hover:bg-muted disabled:opacity-50"
+              >
+                {extendDue.isPending ? 'Updating…' : 'Extend due date'}
+              </button>
+            </div>
+          )
+        })()}
+      </Modal>
+      {paymentAction && typeof paymentAction === 'object' && (
+        <Modal open onClose={closePaymentAction} labelledBy="installment-title">
+          <h2 id="installment-title" className="font-serif text-[27px]">Record installment</h2>
+          <p className="mt-3 text-sm">{formatDate(paymentAction.due_date)} · {fmt(paymentAction.total_due - paymentAction.total_paid)}</p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button type="button" className={actionClass} onClick={closePaymentAction}>Cancel</button>
+            <button type="button" className="button-primary min-h-11 px-3" disabled={markPaid.isPending}
+              onClick={() => markPaid.mutate({ payment: { mode: 'installment', schedule_id: paymentAction.id } })}>Confirm payment</button>
+          </div>
+        </Modal>
       )}
 
       {/* Loan terms + credit — stack on mobile, side by side on desktop */}

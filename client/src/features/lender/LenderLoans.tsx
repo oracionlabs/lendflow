@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/lib/api'
+import { RecordPaymentDialog, type PaymentInput } from './RecordPaymentDialog'
 import { formatCents, useCurrency } from '@/lib/utils'
 import { toast } from 'sonner'
 import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
@@ -16,8 +17,6 @@ import { borrowerLoanSummary } from '@/lib/loan-label'
 interface CommitmentWithLoan extends FundingCommitment {
   loans: DashboardLoan
 }
-
-const METHODS = ['InstaPay', 'Cash', 'Bank transfer']
 
 function formatDue(due: string) {
   return new Date(`${due}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
@@ -38,10 +37,6 @@ function openRows(loan: DashboardLoan) {
   return [...(loan.loan_schedule ?? [])]
     .filter(row => !['paid', 'waived'].includes(row.status))
     .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.installment_number - b.installment_number)
-}
-
-function scheduledRemainingOf(loan: DashboardLoan) {
-  return openRows(loan).reduce((sum, row) => sum + Math.max(0, row.total_due - (row.total_paid ?? 0)), 0)
 }
 
 function typeLines(loan: DashboardLoan) {
@@ -71,11 +66,6 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
   const qc = useQueryClient()
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [amount, setAmount] = useState('')
-  const [received, setReceived] = useState(manilaToday())
-  const [method, setMethod] = useState('')
-  const [note, setNote] = useState('')
-
   const { data: commitments, isLoading } = useQuery({
     queryKey: ['lender-commitments'],
     queryFn: async () => {
@@ -119,26 +109,13 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
   const completed = rows.filter(item => item.loans?.status === 'completed')
   const today = manilaToday()
   const selected = rows.find(item => item.id === selectedId) ?? null
-  const selectedRemaining = selected ? scheduledRemainingOf(selected.loans) : 0
-  const typed = Math.round(Number(amount) * 100)
-  const recordAmount = typed > 0 ? Math.min(typed, selectedRemaining) : selectedRemaining
-  const partial = typed > 0 && typed < selectedRemaining
-
   const pay = useMutation({
-    mutationFn: () => api.post(`/api/lender/loans/${selected?.loans.id}/instapay-payment`, {
-      mode: partial ? 'partial' : 'full',
-      amount: partial ? recordAmount : undefined,
-      received_date: received,
-      method,
-      note,
-    }),
-    onSuccess: () => {
+    mutationFn: (payment: PaymentInput) => api.post(`/api/lender/loans/${selected?.loans.id}/record-payment`, payment),
+    onSuccess: (_response, payment) => {
       qc.invalidateQueries({ queryKey: ['lender-commitments'] })
       qc.invalidateQueries({ queryKey: ['lender-portfolio'] })
       setSelectedId(null)
-      setAmount('')
-      setNote('')
-      toast.success(partial ? 'Partial payment recorded' : 'Payment recorded')
+      toast.success(payment.extend_due_date ? 'Payment recorded and due date extended' : 'Payment recorded')
     },
     onError: (err: unknown) => {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? 'Could not record the payment'
@@ -151,14 +128,6 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
       {Array.from({ length: 6 }).map((_, i) => <CardSkeleton key={i} />)}
     </div>
   )
-
-  function openRecord(id: string) {
-    setSelectedId(id)
-    setAmount('')
-    setReceived(manilaToday())
-    setMethod('')
-    setNote('')
-  }
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -186,7 +155,7 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
           </div>
         </div>
       ) : (
-        <div className={selected ? 'lg:grid lg:grid-cols-[1fr_22rem]' : ''}>
+        <div>
           <div className="min-w-0 overflow-x-auto">
             <table className="w-full min-w-[760px] text-left">
               <thead>
@@ -205,7 +174,7 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
                   <td colSpan={7} className="px-6 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.16em]">Active · {active.length}</td>
                 </tr>
                 {active.map(item => (
-                  <PortfolioRow key={item.id} item={item} today={today} onRecord={() => openRecord(item.id)} />
+                  <PortfolioRow key={item.id} item={item} today={today} onRecord={item.loans.payment_channel === 'instapay' ? () => setSelectedId(item.id) : undefined} />
                 ))}
                 <tr className="border-t border-foreground">
                   <td className="px-6 py-3 text-[11px] font-semibold uppercase tracking-[0.16em]">Total</td>
@@ -230,49 +199,15 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
           </div>
 
           {selected && (
-            <aside className="border-t border-border bg-card p-6 lg:border-l lg:border-t-0">
-              <p className="font-medium">Partial amount</p>
-              <p className="mt-1 text-[12.5px] text-muted-foreground">
-                {partial
-                  ? 'Remaining balance stays on the schedule.'
-                  : 'Leave this at zero to record the full scheduled balance.'}
-              </p>
-              <label className="mt-4 block text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground" htmlFor="partial-amount">Amount</label>
-              <div className="mt-1 flex items-end gap-1 border-b border-foreground">
-                <span className="pb-2 text-muted-foreground">₱</span>
-                <input
-                  id="partial-amount"
-                  inputMode="decimal"
-                  value={amount}
-                  onChange={e => setAmount(e.target.value)}
-                  placeholder="0.00"
-                  className="num w-full bg-transparent py-2 text-2xl outline-none"
-                />
-              </div>
-              <label className="mt-5 block text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground" htmlFor="received-date">Date received</label>
-              <input id="received-date" type="date" value={received} onChange={e => setReceived(e.target.value)} className="mt-1 w-full border-b border-border bg-transparent py-2 text-sm outline-none" />
-              <label className="mt-5 block text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground" htmlFor="pay-method">Method</label>
-              <select id="pay-method" value={method} onChange={e => setMethod(e.target.value)} className="mt-1 w-full border-b border-border bg-transparent py-2 text-sm outline-none">
-                <option value="">Select method</option>
-                {METHODS.map(item => <option key={item} value={item}>{item}</option>)}
-              </select>
-              <label className="mt-5 block text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground" htmlFor="pay-note">Note (optional)</label>
-              <input id="pay-note" value={note} onChange={e => setNote(e.target.value)} placeholder="Reference number, remarks..." className="mt-1 w-full border-b border-border bg-transparent py-2 text-sm outline-none" />
-              <div className="mt-8 flex items-center gap-4">
-                <button type="button" onClick={() => setSelectedId(null)} className="min-h-12 text-sm font-semibold">Cancel</button>
-                <button
-                  type="button"
-                  disabled={pay.isPending || recordAmount <= 0 || selected.loans.payment_channel !== 'instapay'}
-                  onClick={() => pay.mutate()}
-                  className="button-primary flex-1"
-                >
-                  {pay.isPending ? 'Recording…' : `Record ${formatCents(recordAmount, selected.loans.currency)}`}
-                </button>
-              </div>
-              {selected.loans.payment_channel !== 'instapay' && (
-                <p className="mt-3 text-xs text-muted-foreground">This loan is paid through the wallet, not recorded here.</p>
-              )}
-            </aside>
+            <RecordPaymentDialog
+              key={selected.id}
+              rows={selected.loans.loan_schedule ?? []}
+              rate={selected.loans.interest_rate}
+              currency={selected.loans.currency}
+              pending={pay.isPending}
+              onClose={() => setSelectedId(null)}
+              onRecord={payment => pay.mutate(payment)}
+            />
           )}
         </div>
       )}

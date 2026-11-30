@@ -39,7 +39,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
-        className="w-full max-w-sm border border-border bg-card p-6"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto border border-border bg-card p-6"
         onClick={event => event.stopPropagation()}
       >
         {children}
