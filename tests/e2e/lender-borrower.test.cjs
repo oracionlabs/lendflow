@@ -747,6 +747,17 @@ async function runScenario(width, scenario, test) {
       const layout = lender.getByRole('group', { name: 'Loan layout' });
       const grid = layout.getByRole('button', { name: 'Grid' });
       const list = layout.getByRole('button', { name: 'List' });
+      const closeSearch = lender.getByRole('button', { name: 'Close search' });
+      const [fieldBounds, iconBounds, layoutBounds] = await Promise.all([
+        search.boundingBox(),
+        closeSearch.boundingBox(),
+        layout.boundingBox(),
+      ]);
+      assert.ok(fieldBounds.x + fieldBounds.width <= iconBounds.x);
+      assert.ok(iconBounds.x + iconBounds.width <= layoutBounds.x);
+      assert.ok(fieldBounds.y < iconBounds.y + iconBounds.height);
+      assert.ok(iconBounds.y < fieldBounds.y + fieldBounds.height);
+
       for (const control of [
         layout,
         grid,
