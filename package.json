@@ -12,10 +12,12 @@
     "seed:prod": "pnpm --filter server seed:prod",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r --if-present test"
+    "test": "pnpm -r --if-present test",
+    "test:e2e": "pnpm --filter @lendflow/shared build && node --test tests/e2e/*.test.cjs"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "concurrently": "^9.1.2",
+    "playwright": "1.62.1"
   },
   "packageManager": "pnpm@10.33.2",
   "engines": {
