@@ -10,7 +10,7 @@ import { type DashboardLoan } from '@/features/lender/CommitmentCard'
 import { daysBetween, LOAN_PURPOSE_LABELS, manilaToday } from '@lendflow/shared'
 import type { FundingCommitment } from '@lendflow/shared'
 import { TrendingUp } from 'lucide-react'
-import { LenderCollections } from '@/features/lender/LenderCollections'
+import { LenderCollections, type DeskFigure } from '@/features/lender/LenderCollections'
 import { BorrowerRequests } from '@/features/lender/BorrowerRequests'
 import { borrowerLoanSummary } from '@/lib/loan-label'
 
@@ -61,7 +61,7 @@ export function LenderLoans() {
   return <LoanBook />
 }
 
-export function LoanBook({ requests = true }: { requests?: boolean }) {
+export function LoanBook({ requests = true, portfolioFigures }: { requests?: boolean; portfolioFigures?: DeskFigure[] }) {
   useCurrency()
   const qc = useQueryClient()
   const [query, setQuery] = useState('')
@@ -132,8 +132,8 @@ export function LoanBook({ requests = true }: { requests?: boolean }) {
   return (
     <div className="mx-auto max-w-6xl">
       {requests && <BorrowerRequests />}
-      <LenderCollections commitments={activeAll} figuresOnly />
-      <div className="px-6 pb-4 pt-2">
+      <LenderCollections commitments={activeAll} figuresOnly portfolioFigures={portfolioFigures} />
+      <div className="px-6 pb-3 pt-2">
         <label className="caps text-muted-foreground" htmlFor="loan-search">Search loans</label>
         <input
           id="loan-search"

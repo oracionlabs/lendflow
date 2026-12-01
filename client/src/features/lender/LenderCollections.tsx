@@ -77,7 +77,17 @@ function CollectionList({ title, rows, empty }: { title: string; rows: Collectio
   )
 }
 
-export function LenderCollections({ commitments, figuresOnly = false }: { commitments: CollectionCommitment[]; figuresOnly?: boolean }) {
+export interface DeskFigure {
+  label: string
+  value: string | number
+  accent?: boolean
+}
+
+export function LenderCollections({ commitments, figuresOnly = false, portfolioFigures = [] }: {
+  commitments: CollectionCommitment[]
+  figuresOnly?: boolean
+  portfolioFigures?: DeskFigure[]
+}) {
   const rows = rowsFor(commitments)
   const dueToday = rows.filter(row => row.bucket === 'today')
   const upcoming = rows.filter(row => row.bucket === 'upcoming')
@@ -85,23 +95,23 @@ export function LenderCollections({ commitments, figuresOnly = false }: { commit
   const currency = rows.find(row => row.currency)?.currency ?? commitments.find(item => item.loans?.currency)?.loans?.currency
   const sum = (list: CollectionRow[]) => list.reduce((total, row) => total + row.amount, 0)
 
+  const figures = [
+    ...portfolioFigures,
+    { label: 'Due today', value: formatCents(sum(dueToday), currency) },
+    { label: 'Overdue', value: formatCents(sum(overdue), currency), accent: overdue.length > 0 },
+    { label: 'Next 7 days', value: formatCents(sum(upcoming), currency) },
+  ]
+
   return (
-    <section>
-      <div className="px-6 pb-6 pt-2 text-center">
-        <p className="caps">Due today</p>
-        <p className="num mt-3 text-[44px] leading-none tracking-[-0.035em] sm:text-[56px]">{formatCents(sum(dueToday), currency)}</p>
-        <div className="mx-auto mt-6 grid max-w-xs grid-cols-[1fr_1px_1fr] items-center">
-          <div>
-            <p className={`num text-2xl ${sum(overdue) > 0 ? 'text-accent' : ''}`}>{formatCents(sum(overdue), currency)}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Overdue</p>
+    <section aria-label="Loan totals">
+      <dl className={`mx-4 grid grid-cols-3 gap-x-3 gap-y-2 border-y border-border px-2 py-2 sm:mx-6 sm:px-3 ${portfolioFigures.length ? 'md:grid-cols-6' : ''}`}>
+        {figures.map(({ label, value, accent }) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-[11px] leading-tight text-muted-foreground">{label}</dt>
+            <dd className={`num mt-0.5 break-words text-sm leading-tight tabular-nums sm:text-base ${accent ? 'text-accent' : ''}`}>{value}</dd>
           </div>
-          <div className="mx-auto h-10 w-px bg-border" />
-          <div>
-            <p className="num text-2xl">{formatCents(sum(upcoming), currency)}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Next 7 days</p>
-          </div>
-        </div>
-      </div>
+        ))}
+      </dl>
       {!figuresOnly && (
         <>
           <CollectionList title="Due today" rows={dueToday} empty="Nothing due today." />

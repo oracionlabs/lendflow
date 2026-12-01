@@ -80,23 +80,11 @@ export function PortfolioDashboard() {
   return (
     <div>
       <BorrowerRequests />
-      <section className="mx-auto max-w-lg px-6 pb-[26px] pt-[34px] text-center">
-        <p className="caps">Capital deployed</p>
-        <p className="num mt-3 text-[68px] leading-none tracking-[-0.035em]">{formatCents(summary?.total_committed ?? 0)}</p>
-        <div className="mx-auto mt-6 grid max-w-xs grid-cols-[1fr_1px_1fr] items-center">
-          <div>
-            <p className="num text-2xl text-accent">{formatCents(summary?.total_yield_earned ?? 0)}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Yield earned</p>
-          </div>
-          <div className="mx-auto h-10 w-px bg-border" />
-          <div>
-            <p className="num text-2xl">{summary?.active_loans ?? openLoans.length}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Active loans</p>
-          </div>
-        </div>
-      </section>
-
-      <LoanBook requests={false} />
+      <LoanBook requests={false} portfolioFigures={[
+        { label: 'Capital deployed', value: formatCents(summary?.total_committed ?? 0) },
+        { label: 'Yield earned', value: formatCents(summary?.total_yield_earned ?? 0), accent: true },
+        { label: 'Active loans', value: summary?.active_loans ?? openLoans.length },
+      ]} />
 
       <div className="mx-auto mt-[22px] max-w-lg">
       <div className="flex items-end justify-between border-b border-foreground px-6 pb-2.5">
