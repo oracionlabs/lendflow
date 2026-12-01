@@ -42,12 +42,7 @@ type DeskLoan = {
 }
 
 const viewKey = 'lendflow:lender-loan-view'
-const views = [
-  { value: 'list', label: 'List', Icon: List },
-  { value: 'grid', label: 'Grid', Icon: LayoutGrid },
-] as const
-
-type LoanView = typeof views[number]['value']
+type LoanView = 'list' | 'grid'
 
 function typeLines(loan: DashboardLoan) {
   if (loan.loan_kind === 'product' && loan.product_name) return ['Product', loan.product_name]
@@ -87,6 +82,9 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
     try { return localStorage.getItem(viewKey) === 'grid' ? 'grid' : 'list' }
     catch { return 'list' }
   })
+  const alternateView = view === 'list' ? 'grid' : 'list'
+  const LayoutIcon = view === 'list' ? LayoutGrid : List
+  const layoutLabel = `Switch to ${alternateView} view`
   function chooseView(value: LoanView) {
     setView(value)
     try { localStorage.setItem(viewKey, value) } catch { /* Keep the current view when storage is unavailable. */ }
@@ -195,17 +193,14 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
                 aria-expanded={searchOpen} aria-controls="loan-search-panel"
                 title={searchOpen ? 'Close search' : 'Search loans'}
                 onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}
-                className={`inline-flex size-11 shrink-0 items-center justify-center rounded-none border border-border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${searchOpen ? 'bg-foreground text-background' : 'bg-card hover:bg-muted'}`}>
+                className={`inline-flex size-11 shrink-0 items-center justify-center rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${searchOpen ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
                 {searchOpen ? <X className="size-4" aria-hidden="true" /> : <Search className="size-4" aria-hidden="true" />}
               </button>
-              <div role="group" aria-label="Loan layout" className="inline-flex gap-0.5 rounded-none border border-border bg-muted/50 p-0.5">
-                {views.map(({ value, label, Icon }) => (
-                  <button key={value} type="button" aria-pressed={view === value} onClick={() => chooseView(value)}
-                    className={`inline-flex min-h-11 items-center gap-1.5 rounded-none px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === value ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground hover:bg-card hover:text-foreground'}`}>
-                    <Icon className="size-4" aria-hidden="true" />{label}
-                  </button>
-                ))}
-              </div>
+              <button type="button" aria-label={layoutLabel} title={layoutLabel} aria-controls="lender-loan-results"
+                onClick={() => chooseView(alternateView)}
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <LayoutIcon className="size-4" aria-hidden="true" />
+              </button>
             </div>
           </div>
         </div>

@@ -744,28 +744,20 @@ async function runScenario(width, scenario, test) {
       await search.fill('usd');
       assert.equal(await loanRow('Today PHP').count(), 0);
       await visible(loanRow('Today USD'));
-      const layout = lender.getByRole('group', { name: 'Loan layout' });
-      const grid = layout.getByRole('button', { name: 'Grid' });
-      const list = layout.getByRole('button', { name: 'List' });
+      const grid = lender.getByRole('button', { name: 'Switch to grid view' });
+      const list = lender.getByRole('button', { name: 'Switch to list view' });
       const closeSearch = lender.getByRole('button', { name: 'Close search' });
       const [fieldBounds, iconBounds, layoutBounds] = await Promise.all([
         search.boundingBox(),
         closeSearch.boundingBox(),
-        layout.boundingBox(),
+        grid.boundingBox(),
       ]);
       assert.ok(fieldBounds.x + fieldBounds.width <= iconBounds.x);
       assert.ok(iconBounds.x + iconBounds.width <= layoutBounds.x);
       assert.ok(fieldBounds.y < iconBounds.y + iconBounds.height);
       assert.ok(iconBounds.y < fieldBounds.y + fieldBounds.height);
 
-      for (const control of [
-        layout,
-        grid,
-        list,
-        due,
-        search,
-        lender.getByRole('button', { name: 'Close search' }),
-      ]) {
+      for (const control of [grid, due, search, closeSearch]) {
         assert.equal(
           await control.evaluate(
             (element) => getComputedStyle(element).borderRadius,
@@ -773,9 +765,17 @@ async function runScenario(width, scenario, test) {
           '0px',
         );
       }
+      for (const control of [grid, closeSearch]) {
+        assert.equal(
+          await control.evaluate(
+            (element) => getComputedStyle(element).borderTopWidth,
+          ),
+          '0px',
+        );
+      }
       await grid.focus();
       await lender.keyboard.press('Enter');
-      assert.equal(await grid.getAttribute('aria-pressed'), 'true');
+      await visible(list);
       assert.equal(await due.getAttribute('aria-pressed'), 'true');
       await visible(lender.getByRole('article', { name: 'Today USD' }));
       assert.equal(
@@ -783,7 +783,7 @@ async function runScenario(width, scenario, test) {
         0,
       );
       await list.click();
-      assert.equal(await list.getAttribute('aria-pressed'), 'true');
+      await visible(grid);
       await visible(loanRow('Today USD'));
       assert.equal(await search.inputValue(), 'usd');
       await search.press('Escape');
@@ -840,7 +840,7 @@ async function runScenario(width, scenario, test) {
       );
       await lender.reload({ waitUntil: 'domcontentloaded' });
       await visible(moved);
-      assert.equal(await grid.getAttribute('aria-pressed'), 'true');
+      await visible(list);
       await moved.getByRole('link').click();
       await lender.waitForURL('**/lender/commitments/desk-commitment');
     },
