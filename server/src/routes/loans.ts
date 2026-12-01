@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express'
 import { supabaseAdmin } from '../lib/supabase'
 import { requireBorrower } from '../middleware/requireRole'
+import { canReadLoan, completedLoanStatement } from '../lib/loan-activity'
 import { assessCredit } from '../lib/credit-assessment'
 import { previewMonthlyPayment } from '../lib/amortization'
 import { quoteAdvance, quoteAsOfToday, interestExtensionError, lastOpenPrincipalDue, quoteExtensionInterest } from '@lendflow/shared'
@@ -365,14 +366,16 @@ router.get('/:id/schedule', async (req: Request, res: Response): Promise<void> =
 
   const { data: loan } = await db
     .from('loans')
-    .select('borrower_id, status')
+    .select('id, borrower_id, status')
     .eq('id', req.params.id)
     .single()
 
   if (!loan) { res.status(404).json({ error: 'Loan not found' }); return }
 
-  if (user.role === 'borrower' && loan.borrower_id !== user.id) {
-    res.status(403).json({ error: 'Forbidden' }); return
+  try {
+    if (!await canReadLoan(db, user, loan)) { res.status(403).json({ error: 'Forbidden' }); return }
+  } catch {
+    res.status(500).json({ error: 'Could not check loan access' }); return
   }
 
   const { data, error } = await db
@@ -383,6 +386,45 @@ router.get('/:id/schedule', async (req: Request, res: Response): Promise<void> =
 
   if (error) { res.status(500).json({ error: error.message }); return }
   res.json({ schedule: data })
+})
+
+router.get('/:id/activity', async (req: Request, res: Response): Promise<void> => {
+  const db = supabaseAdmin()
+  try {
+    const { data: loan, error: loanError } = await db.from('loans').select('id, borrower_id')
+      .eq('id', req.params.id).maybeSingle()
+    if (loanError) throw loanError
+    if (!loan || !await canReadLoan(db, res.locals.user, loan)) {
+      res.status(404).json({ error: 'Loan not found' }); return
+    }
+    const { data: events, error } = await db.from('loan_activity')
+      .select('id, actor_role, kind, recorded_at, principal_paid, interest_paid, old_due_date, new_due_date, interest_added, interest_saved, remaining_balance, actor:users!actor_id(name)')
+      .eq('loan_id', loan.id).order('id', { ascending: false })
+    if (error) throw error
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.json({ events: events ?? [] })
+  } catch {
+    res.status(500).json({ error: 'Could not load loan activity' })
+  }
+})
+
+router.get('/:id/statement', requireBorrower, async (req: Request, res: Response): Promise<void> => {
+  const db = supabaseAdmin()
+  const { data: loan, error: loanError } = await db.from('loans').select('id, borrower_id, status, currency')
+    .eq('id', req.params.id).maybeSingle()
+  if (loanError) { res.status(500).json({ error: 'Could not load loan statement' }); return }
+  if (!loan || loan.borrower_id !== res.locals.user.id) {
+    res.status(404).json({ error: 'Loan not found' }); return
+  }
+  if (loan.status !== 'completed') { res.status(409).json({ error: 'The loan is still open' }); return }
+  const { data: rows, error } = await db.from('loan_schedule')
+    .select('installment_number, due_date, paid_at, principal_paid, interest_paid, total_paid')
+    .eq('loan_id', loan.id).order('installment_number', { ascending: true })
+  if (error) { res.status(500).json({ error: 'Could not load loan statement' }); return }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', `attachment; filename="loan-${loan.id}-statement.csv"`)
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.send(completedLoanStatement(loan, rows ?? []))
 })
 
 router.get('/:id/payoff-quote', requireBorrower, async (req: Request, res: Response): Promise<void> => {

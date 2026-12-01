@@ -1,3 +1,4 @@
+const { readFile } = require('node:fs/promises');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { before, after, test } = require('node:test');
@@ -202,6 +203,14 @@ async function runScenario(width, scenario, test) {
         assert.equal(
           await page.getByRole('button', { name: /^Pay now/ }).count(),
           0,
+        );
+        const download = page.waitForEvent('download');
+        await page.getByRole('button', { name: 'Download statement' }).click();
+        const file = await download;
+        assert.equal(file.suggestedFilename(), 'loan-closed-statement.csv');
+        assert.match(
+          await readFile(await file.path(), 'utf8'),
+          /closed,PHP,1100.00/,
         );
       }
     }
@@ -620,7 +629,25 @@ async function runScenario(width, scenario, test) {
           exact: true,
         }),
       );
+      const lenderActivity = lender.getByRole('region', {
+        name: 'Loan activity',
+      });
+      await visible(
+        lenderActivity.getByText('Partial payment and extension', {
+          exact: true,
+        }),
+      );
+      await visible(lenderActivity.getByText(/Due date moved from/));
       await navigate(page, '/borrower/loans/' + desk.id);
+      const borrowerActivity = page.getByRole('region', {
+        name: 'Loan activity',
+      });
+      await visible(
+        borrowerActivity.getByText('Partial payment and extension', {
+          exact: true,
+        }),
+      );
+      await visible(borrowerActivity.getByText(/Interest added/));
       await visible(summary.getByText(extendedDate, { exact: true }));
       await visible(
         page

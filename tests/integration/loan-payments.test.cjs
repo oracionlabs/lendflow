@@ -42,17 +42,27 @@ const recordPayment = handler(
   '/loans/:loanId/record-payment',
 );
 const getSchedule = handler(loansRouter, 'get', '/:id/schedule');
+const getActivity = handler(loansRouter, 'get', '/:id/activity');
+const getStatement = handler(loansRouter, 'get', '/:id/statement');
 const getPayoff = handler(loansRouter, 'get', '/:id/payoff-quote');
 
 async function invoke(handle, role, id, loanId, body = {}) {
   let code = 200;
   let data;
+  const headers = {};
   await handle(
     { params: { id: loanId, loanId }, body },
     {
       locals: { user: { id, role } },
       status(value) {
         code = value;
+        return this;
+      },
+      setHeader(key, value) {
+        headers[key] = value;
+      },
+      send(value) {
+        data = value;
         return this;
       },
       json(value) {
@@ -62,21 +72,29 @@ async function invoke(handle, role, id, loanId, body = {}) {
     },
   );
   assert.ok(data, 'Route did not send a JSON response');
-  return { code, data };
+  return { code, data, ...(Object.keys(headers).length ? { headers } : {}) };
 }
 
 async function seed(testContext) {
   // PostgREST serializes PostgreSQL DATE columns as calendar-date strings.
-  const db = new PGlite({ parsers: { 1082: (date) => date } });
+  const db = new PGlite({
+    parsers: { 1082: (date) => date, 1184: (timestamp) => timestamp },
+  });
   testContext.after(() => db.close());
-  await db.exec('CREATE ROLE service_role; CREATE ROLE authenticated');
+  await db.exec(
+    `CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated;
+     CREATE SCHEMA auth; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid';`,
+  );
   for (const file of [
     '001_users_and_profiles.sql',
     '002_loans_and_schedule.sql',
     '003_funding_and_yield.sql',
+    '009_lender_listings.sql',
+    '012_loan_currency.sql',
     '013_manual_tracking.sql',
     '020_record_payment_extension.sql',
     '021_rescheduled_installment_status.sql',
+    '022_loan_activity.sql',
   ]) {
     const sql = await readFile(
       path.join(__dirname, '../../supabase/migrations', file),
@@ -116,6 +134,8 @@ async function seed(testContext) {
 
   async function snapshot() {
     return {
+      events: (await db.query('SELECT kind FROM loan_activity ORDER BY id'))
+        .rows,
       schedule: (
         await db.query(`SELECT due_date::text, status, principal_paid, interest_paid, interest_due, total_due, total_paid
         FROM loan_schedule ORDER BY installment_number`)
@@ -137,7 +157,7 @@ async function seed(testContext) {
     };
   }
 
-  return { ...ids, today, firstDue, finalDue, snapshot };
+  return { ...ids, today, firstDue, finalDue, snapshot, db };
 }
 
 test('a partial payment extends the remaining installment and records the new interest', async (context) => {
@@ -156,6 +176,22 @@ test('a partial payment extends the remaining installment and records the new in
   assert.deepEqual(await fixture.snapshot(), before);
 
   const extendedDue = addCalendarDays(fixture.finalDue, 10);
+  const interim = await invoke(
+    getStatement,
+    'borrower',
+    fixture.borrower,
+    fixture.loan,
+  );
+  assert.equal(interim.code, 409);
+  await fixture.db.exec(
+    "ALTER TABLE loan_activity ADD CONSTRAINT fixture_event_failure CHECK (kind <> 'payment_extension')",
+  );
+  const failed = await pay({ ...partial, extend_due_date: extendedDue });
+  assert.equal(failed.code, 500);
+  assert.deepEqual(await fixture.snapshot(), before);
+  await fixture.db.exec(
+    'ALTER TABLE loan_activity DROP CONSTRAINT fixture_event_failure',
+  );
   const recorded = await pay({ ...partial, extend_due_date: extendedDue });
   assert.deepEqual(recorded, {
     code: 200,
@@ -213,6 +249,22 @@ test('a partial payment extends the remaining installment and records the new in
     },
   ]);
 
+  assert.equal(
+    (await pay({ ...partial, extend_due_date: extendedDue })).code,
+    400,
+  );
+  assert.deepEqual(await fixture.snapshot(), saved);
+  const unrelatedUser = '00000000-0000-0000-0000-000000000001';
+  for (const role of ['lender', 'borrower']) {
+    assert.equal(
+      (await invoke(getActivity, role, unrelatedUser, fixture.loan)).code,
+      404,
+    );
+  }
+  assert.equal(
+    (await invoke(getSchedule, 'lender', unrelatedUser, fixture.loan)).code,
+    403,
+  );
   for (const role of ['lender', 'borrower']) {
     const result = await invoke(getSchedule, role, fixture[role], fixture.loan);
     assert.equal(result.code, 200);
@@ -223,7 +275,52 @@ test('a partial payment extends the remaining installment and records the new in
     );
     assert.equal(summary.nextDue.date, extendedDue);
     assert.equal(summary.scheduledRemaining, 50500);
+    const activity = await invoke(
+      getActivity,
+      role,
+      fixture[role],
+      fixture.loan,
+    );
+    assert.equal(activity.code, 200);
+    assert.equal(activity.data.events.length, 1);
+    const [event] = activity.data.events;
+    assert.equal(event.actor.name, 'Test lender');
+    assert.equal(event.kind, 'payment_extension');
+    assert.equal(event.principal_paid, 50000);
+    assert.equal(event.interest_paid, 10000);
+    assert.equal(event.old_due_date, fixture.finalDue);
+    assert.equal(event.new_due_date, extendedDue);
+    assert.equal(event.interest_added, 500);
+    assert.equal(event.remaining_balance, 50500);
   }
+  const payoff = await pay({
+    mode: 'advance',
+    full_payoff: true,
+    amount: 50000,
+  });
+  assert.equal(payoff.data.loan_status, 'completed');
+  const activity = await invoke(
+    getActivity,
+    'borrower',
+    fixture.borrower,
+    fixture.loan,
+  );
+  assert.deepEqual(
+    activity.data.events.map((event) => event.kind),
+    ['early_payoff', 'payment_extension'],
+  );
+  assert.equal(activity.data.events[0].old_due_date, extendedDue);
+  assert.equal(activity.data.events[0].interest_saved, 500);
+  const statement = await invoke(
+    getStatement,
+    'borrower',
+    fixture.borrower,
+    fixture.loan,
+  );
+  assert.match(
+    statement.data,
+    /"Total","","","1000.00","100.00","1100.00"\r\n$/,
+  );
 });
 
 test('the exact prorated payoff closes every installment and reconciles the ledger', async (context) => {
@@ -252,6 +349,14 @@ test('the exact prorated payoff closes every installment and reconciles the ledg
   assert.equal((await pay(107999)).code, 409);
   assert.deepEqual(await fixture.snapshot(), before);
 
+  await fixture.db.exec(
+    "ALTER TABLE loan_activity ADD CONSTRAINT fixture_payoff_failure CHECK (kind <> 'early_payoff')",
+  );
+  assert.equal((await pay(108000)).code, 500);
+  assert.deepEqual(await fixture.snapshot(), before);
+  await fixture.db.exec(
+    'ALTER TABLE loan_activity DROP CONSTRAINT fixture_payoff_failure',
+  );
   assert.deepEqual(await pay(108000), {
     code: 200,
     data: {
@@ -260,6 +365,17 @@ test('the exact prorated payoff closes every installment and reconciles the ledg
       interest_saved: 2000,
       loan_status: 'completed',
     },
+  });
+  const {
+    rows: [permissions],
+  } = await fixture.db.query(`SELECT
+    has_table_privilege('service_role', 'loan_activity', 'INSERT') AS direct_insert,
+    has_function_privilege('authenticated', 'record_early_payoff_activity(uuid,uuid,integer,date,timestamptz,text)', 'EXECUTE') AS authenticated_write,
+    has_function_privilege('service_role', 'record_early_payoff_activity(uuid,uuid,integer,date,timestamptz,text)', 'EXECUTE') AS api_write`);
+  assert.deepEqual(permissions, {
+    direct_insert: false,
+    authenticated_write: false,
+    api_write: true,
   });
   const saved = await fixture.snapshot();
   assert.deepEqual(saved.loan, {
@@ -297,5 +413,42 @@ test('the exact prorated payoff closes every installment and reconciles the ledg
       payoff_amount: 0,
       interest_saved: 0,
     },
+  );
+  assert.equal((await pay(108000)).code, 400);
+  assert.deepEqual(await fixture.snapshot(), saved);
+  const activity = await invoke(
+    getActivity,
+    'borrower',
+    fixture.borrower,
+    fixture.loan,
+  );
+  assert.equal(activity.data.events.length, 1);
+  const [event] = activity.data.events;
+  assert.equal(event.kind, 'early_payoff');
+  assert.equal(event.interest_saved, 2000);
+  assert.equal(event.principal_paid + event.interest_paid, 108000);
+  assert.equal(event.remaining_balance, 0);
+  const statement = await invoke(
+    getStatement,
+    'borrower',
+    fixture.borrower,
+    fixture.loan,
+  );
+  assert.equal(statement.code, 200);
+  assert.equal(statement.headers['Content-Type'], 'text/csv; charset=utf-8');
+  assert.match(
+    statement.data,
+    /"Total","","","1000.00","80.00","1080.00"\r\n$/,
+  );
+  assert.equal(
+    (
+      await invoke(
+        getStatement,
+        'borrower',
+        '00000000-0000-0000-0000-000000000001',
+        fixture.loan,
+      )
+    ).code,
+    404,
   );
 });

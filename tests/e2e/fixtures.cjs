@@ -19,6 +19,7 @@ function createFixture(browser, width, test) {
   const requests = [];
   const failures = [];
   const accounts = new Map();
+  const activity = new Map();
   for (const [id, offset, status] of [
     ['wallet', 10, 'upcoming'],
     ['instapay', -2, 'due'],
@@ -188,6 +189,22 @@ function createFixture(browser, width, test) {
         if (payment.mode === 'partial') {
           assert.equal(payment.amount, 1200000);
           assert.equal(payment.extend_due_date, day(20));
+          activity.set(fixtures.desk.id, [
+            {
+              id: 1,
+              kind: 'payment_extension',
+              actor_role: 'lender',
+              actor: { name: 'Test lender' },
+              recorded_at: day(0) + 'T04:00:00Z',
+              principal_paid: 1100000,
+              interest_paid: 100000,
+              old_due_date: day(10),
+              new_due_date: day(20),
+              interest_added: 18000,
+              interest_saved: 0,
+              remaining_balance: 1818000,
+            },
+          ]);
           const row = fixtures.desk.loan_schedule[0];
           Object.assign(row, {
             due_date: day(20),
@@ -256,6 +273,19 @@ function createFixture(browser, width, test) {
       const [, loanId, action] =
         p.match(/^\/api\/loans\/([^/]+)(?:\/(.+))?$/) ?? [];
       const loan = fixtures[loanId];
+      if (
+        loan &&
+        action === 'activity' &&
+        ['borrower', 'lender'].includes(id)
+      ) {
+        return reply({ events: activity.get(loanId) ?? [] });
+      }
+      if (loanId === 'closed' && action === 'statement' && id === 'borrower') {
+        return route.fulfill({
+          contentType: 'text/csv',
+          body: 'Loan ID,Currency,Total paid\r\nclosed,PHP,1100.00\r\n',
+        });
+      }
       if (loan && action === 'schedule' && id === 'lender') {
         return reply({ schedule: loan.loan_schedule });
       }

@@ -11,6 +11,7 @@ function postgresAdapter(database) {
           'loan_schedule',
           'funding_commitments',
           'yield_distributions',
+          'loan_activity',
         ].includes(table),
       );
       let columns = '*';
@@ -27,9 +28,11 @@ function postgresAdapter(database) {
           return this;
         },
         order(column, { ascending }) {
-          assert.equal(column, 'installment_number');
-          assert.equal(ascending, true);
-          sort = column;
+          assert.ok(
+            (column === 'installment_number' && ascending === true) ||
+              (column === 'id' && ascending === false),
+          );
+          sort = { column, ascending };
           return this;
         },
         limit(count) {
@@ -85,6 +88,14 @@ function postgresAdapter(database) {
           sql = `SELECT ${base}, (SELECT row_to_json(selected) FROM
             (SELECT ${loan} FROM loans WHERE loans.id = record.loan_id) selected) loans
             FROM funding_commitments record`;
+        } else if (columns.endsWith(', actor:users!actor_id(name)')) {
+          assert.equal(table, 'loan_activity');
+          const fields = columns
+            .split(',')
+            .slice(0, -1)
+            .map((key) => 'event.' + identifier(key.trim()));
+          sql = `SELECT ${fields}, (SELECT json_build_object('name', name) FROM users WHERE users.id = event.actor_id) actor
+            FROM loan_activity event`;
         } else {
           const fields =
             columns === '*'
@@ -101,7 +112,8 @@ function postgresAdapter(database) {
             filters
               .map(([key, value]) => `${identifier(key)} = ${bind(value)}`)
               .join(' AND ');
-        if (sort) sql += ` ORDER BY ${identifier(sort)}`;
+        if (sort)
+          sql += ` ORDER BY ${identifier(sort.column)} ${sort.ascending ? 'ASC' : 'DESC'}`;
         try {
           return { data: (await database.query(sql, args)).rows, error: null };
         } catch (error) {
@@ -111,15 +123,20 @@ function postgresAdapter(database) {
       return query;
     },
     async rpc(name, params) {
-      assert.equal(name, 'record_partial_payment_with_extension');
+      assert.ok(
+        [
+          'record_partial_payment_with_extension',
+          'record_early_payoff_activity',
+        ].includes(name),
+      );
       try {
         const { rows } = await database.query(
-          'SELECT record_partial_payment_with_extension($1, $2, $3, $4, $5, $6) AS result',
+          `SELECT ${name}($1, $2, $3, $4, $5, $6) AS result`,
           [
             params.p_lender_id,
             params.p_loan_id,
             params.p_amount,
-            params.p_new_due,
+            params.p_new_due ?? params.p_as_of,
             params.p_received_at,
             params.p_note,
           ],

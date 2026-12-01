@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express'
 import { supabaseAdmin } from '../lib/supabase'
 import { assessCredit } from '../lib/credit-assessment'
 import { ensureLoanAccess } from '../lib/loan-access'
-import { addCalendarDays, applyTodayInterest, isCalendarDate, partialAdvanceSavings, quoteAdvance, parseInterestExtension, quoteExtensionInterest } from '@lendflow/shared'
+import { addCalendarDays, applyTodayInterest, isCalendarDate, manilaToday, partialAdvanceSavings, quoteAdvance, parseInterestExtension, quoteExtensionInterest } from '@lendflow/shared'
 import { createNotification } from '../lib/notifications'
 import { planInterestRoll } from '../lib/roll-due'
 
@@ -707,6 +707,13 @@ router.post(['/loans/:loanId/instapay-payment', '/loans/:loanId/record-payment']
   }
 
   const payMode = mode ?? (schedule_id ? 'installment' : 'partial')
+  const receivedAt = typeof received_date === 'string' && isCalendarDate(received_date)
+    ? new Date(`${received_date}T04:00:00Z`).toISOString()
+    : new Date().toISOString()
+  const detail = [
+    typeof method === 'string' ? method.trim().slice(0, 40) : '',
+    typeof paymentNote === 'string' ? paymentNote.trim().slice(0, 200) : '',
+  ].filter(Boolean).join(' · ')
   if (payMode === 'full' && amount != null && amount !== outstanding) {
     res.status(409).json({ error: 'The balance changed. Refresh the loan and check the amount again.' })
     return
@@ -717,20 +724,13 @@ router.post(['/loans/:loanId/instapay-payment', '/loans/:loanId/record-payment']
       res.status(400).json({ error: 'Enter a partial payment and a valid extension date' })
       return
     }
-    const receivedAt = typeof received_date === 'string' && isCalendarDate(received_date)
-      ? new Date(`${received_date}T04:00:00Z`).toISOString()
-      : new Date().toISOString()
-    const note = [
-      typeof method === 'string' ? method.trim().slice(0, 40) : '',
-      typeof paymentNote === 'string' ? paymentNote.trim().slice(0, 200) : '',
-    ].filter(Boolean).join(' · ')
     const { data, error: extensionError } = await db.rpc('record_partial_payment_with_extension', {
       p_lender_id: lender.id,
       p_loan_id: req.params.loanId,
       p_amount: amount,
       p_new_due: extend_due_date,
       p_received_at: receivedAt,
-      p_note: note || 'Partial payment and extension',
+      p_note: detail || 'Partial payment and extension',
     })
     if (extensionError) {
       res.status(extensionError.code === 'P0001' ? 400 : 500).json({ error: extensionError.message })
@@ -747,7 +747,8 @@ router.post(['/loans/:loanId/instapay-payment', '/loans/:loanId/record-payment']
   let interestSaved = 0
   let advanceInterestRoom = Number.POSITIVE_INFINITY
   if (payMode === 'advance') {
-    const quote = quoteAdvance(open, Number(loan.interest_rate ?? 0))
+    const asOf = manilaToday()
+    const quote = quoteAdvance(open, Number(loan.interest_rate ?? 0), asOf)
     const requested = amount == null ? (quote?.payoff_amount ?? 0) : Math.round(amount)
     if (!quote || requested <= 0) {
       res.status(400).json({ error: 'Enter the advance amount' })
@@ -761,12 +762,20 @@ router.post(['/loans/:loanId/instapay-payment', '/loans/:loanId/record-payment']
       res.status(400).json({ error: 'That is more than the early payoff' })
       return
     }
-    interestSaved = amount == null || requested >= quote.payoff_amount
-      ? quote.interest_saved
-      : partialAdvanceSavings(open, Number(loan.interest_rate ?? 0), requested)
-    advanceInterestRoom = amount == null || requested >= quote.payoff_amount
-      ? quote.interest_due_today
-      : Math.min(requested, quote.interest_due_today)
+    if (requested === quote.payoff_amount) {
+      const { data, error } = await db.rpc('record_early_payoff_activity', {
+        p_lender_id: lender.id, p_loan_id: req.params.loanId, p_amount: requested,
+        p_as_of: asOf, p_received_at: receivedAt, p_note: detail || 'Advance',
+      })
+      if (error) {
+        res.status(error.code === 'P0001' ? 409 : 500).json({ error: error.message })
+        return
+      }
+      res.json(data)
+      return
+    }
+    interestSaved = partialAdvanceSavings(open, Number(loan.interest_rate ?? 0), requested, asOf)
+    advanceInterestRoom = Math.min(requested, quote.interest_due_today)
     interestSaved = reduceScheduleInterest(open, interestSaved)
     for (const row of open) {
       const { error: cutError } = await db.from('loan_schedule').update({
@@ -802,14 +811,6 @@ router.post(['/loans/:loanId/instapay-payment', '/loans/:loanId/record-payment']
 
   let left = payAmount
   let interestRecorded = 0
-  const now = new Date().toISOString()
-  const receivedAt = typeof received_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(received_date)
-    ? new Date(`${received_date}T04:00:00Z`).toISOString()
-    : now
-  const detail = [
-    typeof method === 'string' ? method.trim().slice(0, 40) : '',
-    typeof paymentNote === 'string' ? paymentNote.trim().slice(0, 200) : '',
-  ].filter(Boolean).join(' · ')
   const note = detail || (payMode === 'full' ? 'Paid in full' : payMode === 'advance' ? 'Advance' : payMode === 'interest' ? 'Interest only' : 'Partial')
 
   for (const row of payRows) {

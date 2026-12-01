@@ -1,3 +1,4 @@
+import { LoanActivity } from '@/components/shared/LoanActivity'
 import { scheduleDisplayStatus } from '@/lib/loan-label'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useParams, Link } from 'react-router-dom'
@@ -122,6 +123,7 @@ export function CommitmentDetail() {
     mutationFn: ({ payment, fromDialog = false }: { payment: PaymentInput; fromDialog?: boolean }) =>
       api.post(`/api/lender/loans/${loanId}/${fromDialog ? 'record-payment' : 'instapay-payment'}`, payment),
     onSuccess: (res, { payment }) => {
+      qc.invalidateQueries({ queryKey: ['loan-activity', loanId] })
       qc.invalidateQueries({ queryKey: ['lender-schedule', loanId] })
       qc.invalidateQueries({ queryKey: ['commitment', id] })
       qc.invalidateQueries({ queryKey: ['commitment-yields', id] })
@@ -610,6 +612,10 @@ export function CommitmentDetail() {
           </ResponsiveContainer>
           </div>
         </div>
+      )}
+
+      {['active', 'repaying', 'completed', 'defaulted'].includes(loan.status) && (
+        <LoanActivity loanId={loan.id} currency={loan.currency} />
       )}
 
       {/* Distribution history */}

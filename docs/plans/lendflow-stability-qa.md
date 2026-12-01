@@ -27,7 +27,7 @@ Run each flow at 390 × 900 and 1440 × 900.
 
 Run `pnpm test:integration`. Each test creates its own in-memory PostgreSQL database, applies the payment migrations, and invokes the real lender and borrower route handlers through a local SQL adapter. The partial-payment check verifies that an invalid extension date leaves the ledger and schedule untouched, and that a valid extension saves the allocation, new interest, and due date seen by both roles. The payoff check verifies an out-of-date amount is rejected, the exact prorated amount settles every installment, and principal and interest reconcile to the centavo.
 
-These checks cover direct lender payment recording. They use synthetic authenticated identities and bypass the HTTP and Supabase Auth layers. InstaPay receipt confirmation is deferred.
+These checks cover direct lender payment recording. They use synthetic authenticated identities and bypass the HTTP and Supabase Auth layers. InstaPay receipt confirmation is deferred. Loan activity tests verify that event and payment writes roll back together, unrelated users cannot read the timeline, retries do not create duplicate events, and the paid-off borrower can download a statement that matches the ledger. The timeline starts with new activity and the CSV uses recorded installment totals for older loans.
 
 ## Remaining integration plan
 

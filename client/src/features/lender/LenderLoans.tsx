@@ -112,6 +112,8 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
   const pay = useMutation({
     mutationFn: (payment: PaymentInput) => api.post(`/api/lender/loans/${selected?.loans.id}/record-payment`, payment),
     onSuccess: (_response, payment) => {
+      qc.invalidateQueries({ queryKey: ['loan-activity', selected?.loans.id] })
+      qc.invalidateQueries({ queryKey: ['lender-schedule', selected?.loans.id] })
       qc.invalidateQueries({ queryKey: ['lender-commitments'] })
       qc.invalidateQueries({ queryKey: ['lender-portfolio'] })
       setSelectedId(null)

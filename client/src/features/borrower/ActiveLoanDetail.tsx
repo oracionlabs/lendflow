@@ -1,3 +1,4 @@
+import { LoanActivity } from '@/components/shared/LoanActivity'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
 import { useRef, useState } from 'react'
@@ -698,6 +699,10 @@ export function ActiveLoanDetail() {
           <p className="font-medium text-red-800">Application Rejected</p>
           <p className="text-sm text-red-700 mt-1">{loan.rejection_reason}</p>
         </div>
+      )}
+
+      {['active', 'repaying', 'completed', 'defaulted'].includes(loan.status) && (
+        <LoanActivity loanId={loan.id} currency={loan.currency} statement={loan.status === 'completed'} />
       )}
 
       <section>
