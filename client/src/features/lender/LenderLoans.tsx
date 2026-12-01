@@ -162,14 +162,14 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
           <div className="flex flex-wrap items-center justify-end gap-2">
             {bucket && (
               <button type="button" onClick={() => setBucket(null)}
-                className="mr-auto min-h-11 rounded-full px-3 text-sm font-semibold text-accent hover:bg-card">
+                className="mr-auto min-h-11 rounded-none px-3 text-sm font-semibold text-accent hover:bg-card">
                 All loans
               </button>
             )}
-            <div role="group" aria-label="Loan layout" className="inline-flex gap-0.5 rounded-full border border-border bg-muted/50 p-0.5">
+            <div role="group" aria-label="Loan layout" className="inline-flex gap-0.5 rounded-none border border-border bg-muted/50 p-0.5">
               {views.map(({ value, label, Icon }) => (
                 <button key={value} type="button" aria-pressed={view === value} onClick={() => chooseView(value)}
-                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === value ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground hover:bg-card hover:text-foreground'}`}>
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-none px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === value ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground hover:bg-card hover:text-foreground'}`}>
                   <Icon className="size-4" aria-hidden="true" />{label}
                 </button>
               ))}
@@ -179,7 +179,7 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
               aria-expanded={searchOpen} aria-controls="loan-search-panel"
               title={searchOpen ? 'Close search' : 'Search loans'}
               onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}
-              className={`inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${searchOpen ? 'bg-foreground text-background' : 'bg-card hover:bg-muted'}`}>
+              className={`inline-flex size-11 shrink-0 items-center justify-center rounded-none border border-border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${searchOpen ? 'bg-foreground text-background' : 'bg-card hover:bg-muted'}`}>
               {searchOpen ? <X className="size-4" aria-hidden="true" /> : <Search className="size-4" aria-hidden="true" />}
             </button>
           </div>
@@ -201,7 +201,7 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
                     closeSearch()
                   }}
                   placeholder="Borrower, loan, or product"
-                  className="min-h-11 w-full rounded-xl border border-border bg-card py-2 pr-3 pl-9 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="min-h-11 w-full rounded-none border border-border bg-card py-2 pr-3 pl-9 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </div>
             )}
@@ -370,9 +370,9 @@ function PortfolioCard({ row, onRecord }: { row: DeskLoan; onRecord?: () => void
   const [kind, detail] = typeLines(loan)
   const name = personName(loan.users) || 'Borrower'
   return (
-    <article aria-label={name} className="flex min-w-0 flex-col rounded-xl border border-border bg-card">
+    <article aria-label={name} className="flex min-w-0 flex-col rounded-none border border-border bg-card">
       <Link to={`/lender/commitments/${item.id}`}
-        className="block flex-1 space-y-3 rounded-t-xl p-4 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        className="block flex-1 space-y-3 rounded-none p-4 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <h3 className="break-words text-sm font-semibold">{name}</h3>
@@ -389,7 +389,7 @@ function PortfolioCard({ row, onRecord }: { row: DeskLoan; onRecord?: () => void
       </Link>
       {onRecord && summary.scheduledRemaining > 0 && (
         <button type="button" onClick={onRecord}
-          className="min-h-11 rounded-b-xl border-t border-border px-4 text-left text-sm font-semibold text-accent hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+          className="min-h-11 rounded-none border-t border-border px-4 text-left text-sm font-semibold text-accent hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           Record payment
         </button>
       )}

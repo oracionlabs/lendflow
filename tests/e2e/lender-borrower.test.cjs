@@ -747,6 +747,21 @@ async function runScenario(width, scenario, test) {
       const layout = lender.getByRole('group', { name: 'Loan layout' });
       const grid = layout.getByRole('button', { name: 'Grid' });
       const list = layout.getByRole('button', { name: 'List' });
+      for (const control of [
+        layout,
+        grid,
+        list,
+        due,
+        search,
+        lender.getByRole('button', { name: 'Close search' }),
+      ]) {
+        assert.equal(
+          await control.evaluate(
+            (element) => getComputedStyle(element).borderRadius,
+          ),
+          '0px',
+        );
+      }
       await grid.focus();
       await lender.keyboard.press('Enter');
       assert.equal(await grid.getAttribute('aria-pressed'), 'true');
@@ -781,6 +796,12 @@ async function runScenario(width, scenario, test) {
       await overdue.click();
       await grid.click();
       const moved = lender.getByRole('article', { name: 'Overdue fixture' });
+      assert.equal(
+        await moved.evaluate(
+          (element) => getComputedStyle(element).borderRadius,
+        ),
+        '0px',
+      );
       await moved.getByRole('button', { name: 'Record payment' }).click();
       const dialog = lender.getByRole('dialog', { name: 'Record payment' });
       await dialog.getByLabel('Amount received').fill('12000');

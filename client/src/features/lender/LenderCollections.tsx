@@ -50,7 +50,7 @@ export function LenderCollections({ rows, selected, onSelect, fallbackCurrency, 
           return (
             <button key={bucket} type="button" aria-pressed={active} aria-controls="lender-loan-results"
               onClick={() => onSelect(active ? null : bucket)}
-              className={`min-h-11 min-w-0 rounded px-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'bg-card ring-1 ring-inset ring-foreground' : 'hover:bg-card'}`}>
+              className={`min-h-11 min-w-0 rounded-none px-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'bg-card ring-1 ring-inset ring-foreground' : 'hover:bg-card'}`}>
               <span className={`block ${labelStyle}`}>{label}</span>
               <span className={`block ${valueStyle} ${bucket === 'overdue' && matching.length ? 'text-accent' : ''}`}>
                 {currencyTotals(matching, fallbackCurrency).map(amount => <span key={amount} className="block">{amount}</span>)}
