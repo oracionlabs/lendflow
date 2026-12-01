@@ -720,7 +720,8 @@ async function runScenario(width, scenario, test) {
       const due = totals.getByRole('button', { name: /Due today/ });
       const overdue = totals.getByRole('button', { name: /Overdue/ });
       const upcoming = totals.getByRole('button', { name: /Next 7 days/ });
-      const search = lender.getByLabel('Search loans');
+      const search = lender.getByRole('searchbox', { name: 'Search loans' });
+      const openSearch = lender.getByRole('button', { name: 'Search loans' });
       const loanRow = (name) =>
         lender.getByRole('row').filter({ hasText: name });
       await visible(loanRow('Day eight'));
@@ -732,6 +733,14 @@ async function runScenario(width, scenario, test) {
       await visible(loanRow('Today PHP'));
       await visible(loanRow('Today USD'));
       assert.equal(await loanRow('Overdue fixture').count(), 0);
+      assert.equal(await search.count(), 0);
+      await openSearch.focus();
+      await lender.keyboard.press('Enter');
+      await visible(search);
+      assert.equal(
+        await search.evaluate((input) => document.activeElement === input),
+        true,
+      );
       await search.fill('usd');
       assert.equal(await loanRow('Today PHP').count(), 0);
       await visible(loanRow('Today USD'));
@@ -751,7 +760,16 @@ async function runScenario(width, scenario, test) {
       assert.equal(await list.getAttribute('aria-pressed'), 'true');
       await visible(loanRow('Today USD'));
       assert.equal(await search.inputValue(), 'usd');
-      await search.fill('');
+      await search.press('Escape');
+      assert.equal(await search.count(), 0);
+      assert.equal(
+        await openSearch.evaluate(
+          (button) => document.activeElement === button,
+        ),
+        true,
+      );
+      await visible(loanRow('Today PHP'));
+      assert.equal(await due.getAttribute('aria-pressed'), 'true');
       await upcoming.click();
       await visible(loanRow('Day seven'));
       assert.equal(await loanRow('Day eight').count(), 0);
@@ -772,7 +790,8 @@ async function runScenario(width, scenario, test) {
         .click();
       await moved.waitFor({ state: 'hidden' });
       await lender.waitForFunction(
-        () => document.activeElement?.id === 'loan-search',
+        () =>
+          document.activeElement?.getAttribute('aria-label') === 'Search loans',
       );
       await visible(lender.getByText('No loans match the current filters.'));
       assert.equal(await overdue.getAttribute('aria-pressed'), 'true');

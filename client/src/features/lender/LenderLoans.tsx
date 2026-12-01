@@ -9,7 +9,7 @@ import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
 import { type DashboardLoan } from '@/features/lender/CommitmentCard'
 import { LOAN_PURPOSE_LABELS, manilaToday } from '@lendflow/shared'
 import type { FundingCommitment } from '@lendflow/shared'
-import { LayoutGrid, List, TrendingUp } from 'lucide-react'
+import { LayoutGrid, List, Search, TrendingUp, X } from 'lucide-react'
 import { currencyTotals, LenderCollections, type DeskFigure } from '@/features/lender/LenderCollections'
 import { BorrowerRequests } from '@/features/lender/BorrowerRequests'
 import { borrowerLoanSummary, collectionBucket, type CollectionBucket } from '@/lib/loan-label'
@@ -75,7 +75,14 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
   const currency = useCurrency()
   const qc = useQueryClient()
   const searchRef = useRef<HTMLInputElement>(null)
+  const searchToggle = useRef<HTMLButtonElement>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
+  function closeSearch() {
+    setSearchOpen(false)
+    setQuery('')
+    searchToggle.current?.focus()
+  }
   const [view, setView] = useState<LoanView>(() => {
     try { return localStorage.getItem(viewKey) === 'grid' ? 'grid' : 'list' }
     catch { return 'list' }
@@ -130,7 +137,7 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
       qc.invalidateQueries({ queryKey: ['lender-commitments'] })
       qc.invalidateQueries({ queryKey: ['lender-portfolio'] })
       setSelectedId(null)
-      requestAnimationFrame(() => searchRef.current?.focus())
+      requestAnimationFrame(() => (searchRef.current ?? searchToggle.current)?.focus())
       toast.success(payment.extend_due_date ? 'Payment recorded and due date extended' : 'Payment recorded')
     },
     onError: (err: unknown) => {
@@ -150,32 +157,57 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
       {requests && <BorrowerRequests />}
       <LenderCollections rows={collectionRows} selected={bucket} onSelect={setBucket}
         fallbackCurrency={currency} portfolioFigures={portfolioFigures} />
-      <div className="px-6 pb-3 pt-2">
-        <div className="flex items-center justify-between">
-          <label className="caps text-muted-foreground" htmlFor="loan-search">Search loans</label>
-          {bucket && <button type="button" onClick={() => setBucket(null)} className="min-h-11 px-2 text-sm font-semibold text-accent">All loans</button>}
-        </div>
-        <div className="mt-1 flex items-center gap-2">
-          <input
-            id="loan-search"
-            ref={searchRef}
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder="Borrower, loan, or product"
-            className="min-h-11 min-w-0 flex-1 border-b border-foreground bg-transparent py-2 text-sm outline-none"
-          />
-          {commitments?.length ? (
-            <div role="group" aria-label="Loan layout" className="inline-flex rounded-lg border border-border p-0.5">
+      {!!commitments?.length && (
+        <div className="px-6 pb-3 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {bucket && (
+              <button type="button" onClick={() => setBucket(null)}
+                className="mr-auto min-h-11 rounded-full px-3 text-sm font-semibold text-accent hover:bg-card">
+                All loans
+              </button>
+            )}
+            <div role="group" aria-label="Loan layout" className="inline-flex gap-0.5 rounded-full border border-border bg-muted/50 p-0.5">
               {views.map(({ value, label, Icon }) => (
                 <button key={value} type="button" aria-pressed={view === value} onClick={() => chooseView(value)}
-                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === value ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground hover:bg-card hover:text-foreground'}`}>
                   <Icon className="size-4" aria-hidden="true" />{label}
                 </button>
               ))}
             </div>
-          ) : null}
+            <button ref={searchToggle} type="button"
+              aria-label={searchOpen ? 'Close search' : 'Search loans'}
+              aria-expanded={searchOpen} aria-controls="loan-search-panel"
+              title={searchOpen ? 'Close search' : 'Search loans'}
+              onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}
+              className={`inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${searchOpen ? 'bg-foreground text-background' : 'bg-card hover:bg-muted'}`}>
+              {searchOpen ? <X className="size-4" aria-hidden="true" /> : <Search className="size-4" aria-hidden="true" />}
+            </button>
+          </div>
+          <div id="loan-search-panel" hidden={!searchOpen}>
+            {searchOpen && (
+              <div className="relative mt-2">
+                <label className="sr-only" htmlFor="loan-search">Search loans</label>
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                <input
+                  id="loan-search"
+                  ref={searchRef}
+                  type="search"
+                  autoFocus
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  onKeyDown={event => {
+                    if (event.key !== 'Escape') return
+                    event.preventDefault()
+                    closeSearch()
+                  }}
+                  placeholder="Borrower, loan, or product"
+                  className="min-h-11 w-full rounded-xl border border-border bg-card py-2 pr-3 pl-9 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {!commitments?.length ? (
         <div id="lender-loan-results" className="px-6 py-16 text-center">
