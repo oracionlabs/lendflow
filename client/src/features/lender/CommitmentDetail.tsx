@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { formatCents, formatDate, formatPercent, getCurrencySymbol } from '@/lib/utils'
 import { CreditGradeBadge } from '@/components/shared/CreditGradeBadge'
 import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
-import { LOAN_PURPOSE_LABELS, partialAdvanceSavings, quoteAdvance, quoteExtensionInterest } from '@lendflow/shared'
+import { LOAN_PURPOSE_LABELS, partialAdvanceSavings, quoteAdvance, quoteExtensionInterest, summarizeLoan } from '@lendflow/shared'
 import { ArrowLeft, Ellipsis, Info, Share2, TrendingUp, XCircle } from 'lucide-react'
 import { QrImage } from '@/components/shared/QrImage'
 import type { InterestExtension, LoanScheduleItem } from '@lendflow/shared'
@@ -115,7 +115,7 @@ export function CommitmentDetail() {
       const { data } = await api.get<{ schedule: LoanScheduleItem[] }>(`/api/loans/${loanId}/schedule`)
       return data.schedule
     },
-    enabled: !!loanId && (commitment?.loans.payment_channel === 'instapay' || access?.payment_channel === 'instapay'),
+    enabled: !!loanId,
   })
 
   const markPaid = useMutation({
@@ -203,6 +203,7 @@ export function CommitmentDetail() {
     return acc
   }, {})
   const chartData = Object.values(monthlyYields)
+  const nextDue = ['active', 'repaying'].includes(loan.status) ? summarizeLoan(loan, schedule).nextDue : null
   const fullQuote = expectedFullPayment(schedule ?? [])
   const isInstaPay = loan.payment_channel === 'instapay' || access?.payment_channel === 'instapay'
   const tracked = isInstaPay && Boolean(schedule?.length)
@@ -249,6 +250,9 @@ export function CommitmentDetail() {
             <p className="text-xs text-muted-foreground">
               Funded {formatDate(commitment.funded_at)} · {loan.repayment_type === 'dated' ? `${schedule?.length ?? loan.term_months} dates` : `${loan.term_months}mo`} · {loan.repayment_type === 'dated' && !loan.interest_rate ? 'No interest' : formatPercent(loan.interest_rate)}
             </p>
+            {nextDue && (
+              <p className="mt-2 text-sm font-semibold">Next payment due {formatDate(`${nextDue.date}T00:00:00`)}</p>
+            )}
           </div>
           <div className="flex shrink-0 flex-col items-end gap-2">
             <div className="text-right flex-shrink-0">
