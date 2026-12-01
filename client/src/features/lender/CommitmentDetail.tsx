@@ -195,10 +195,6 @@ export function CommitmentDetail() {
   const fmt = (cents: number): string => formatCents(cents, cur)
   const loanSymbol = getCurrencySymbol(cur ?? 'USD')
   const grade = loan.admin_override_grade ?? loan.ai_credit_grade
-  const yieldProgress = commitment.expected_yield > 0
-    ? (commitment.actual_yield / commitment.expected_yield) * 100
-    : 0
-
   const monthlyYields = (yields ?? []).reduce<Record<string, { month: string; interest: number; principal: number }>>((acc, y) => {
     const month = y.distributed_at.slice(0, 7)
     if (!acc[month]) acc[month] = { month, interest: 0, principal: 0 }
@@ -208,7 +204,12 @@ export function CommitmentDetail() {
   }, {})
   const chartData = Object.values(monthlyYields)
   const fullQuote = expectedFullPayment(schedule ?? [])
-  const tracked = loan.payment_channel === 'instapay' && Boolean(schedule?.length)
+  const isInstaPay = loan.payment_channel === 'instapay' || access?.payment_channel === 'instapay'
+  const tracked = isInstaPay && Boolean(schedule?.length)
+  const remainingYield = Math.round(fullQuote.interest * commitment.share_percent / 100)
+  const expectedYield = tracked ? commitment.actual_yield + remainingYield : commitment.expected_yield
+  const yieldProgress = expectedYield > 0 ? Math.min(100, commitment.actual_yield / expectedYield * 100) : 0
+  const displayedProgress = remainingYield > 0 ? Math.min(99, Math.round(yieldProgress)) : Math.round(yieldProgress)
   const canRecord = tracked && fullQuote.expected > 0 && !TERMINAL.includes(loan.status)
   const advanceQuote = quoteAdvance(schedule ?? [], loan.interest_rate ?? 0)
   const canAdvance = Boolean(advanceQuote && advanceQuote.interest_saved > 0)
@@ -306,7 +307,7 @@ export function CommitmentDetail() {
           {[
             { label: 'Committed', value: fmt(commitment.amount), color: '' },
             { label: 'Yield Earned', value: fmt(commitment.actual_yield), color: 'text-primary' },
-            { label: 'Expected Yield', value: fmt(commitment.expected_yield), color: '' },
+            { label: 'Expected Yield', value: isInstaPay && !schedule ? '—' : fmt(expectedYield), color: '' },
             {
               label: 'Status',
               value: commitment.status.replace('_', ' '),
@@ -325,10 +326,10 @@ export function CommitmentDetail() {
         <div>
           <div className="flex justify-between text-xs text-muted-foreground mb-1.5">
             <span>Yield progress</span>
-            <span>{yieldProgress.toFixed(0)}% of expected</span>
+            <span>{isInstaPay && !schedule ? '—' : `${displayedProgress}% of expected`}</span>
           </div>
           <div className="h-2 rounded-full bg-muted overflow-hidden">
-            <div className="h-2 rounded-full bg-primary transition-all" style={{ width: `${Math.min(100, yieldProgress)}%` }} />
+            <div className="h-2 rounded-full bg-primary transition-all" style={{ width: `${isInstaPay && !schedule ? 0 : yieldProgress}%` }} />
           </div>
         </div>
 
