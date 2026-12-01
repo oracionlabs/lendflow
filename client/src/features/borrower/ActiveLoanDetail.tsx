@@ -13,7 +13,7 @@ import {
   addCalendarDays, daysBetween, fixedInterestExtensionDate,
   interestExtensionError, lastOpenPrincipalDue, manilaToday, quoteAdvance, quoteAsOfToday, quoteExtensionInterest, summarizeLoan,
 } from '@lendflow/shared'
-import { loanTitle } from '@/lib/loan-label'
+import { loanTitle, scheduleDisplayStatus } from '@/lib/loan-label'
 import { CalendarClock, CheckCircle, Clock, AlertCircle, XCircle } from 'lucide-react'
 import { Modal } from '@/components/shared/Modal'
 import { fileToReceiptDataUrl } from '@/lib/receipt'
@@ -709,7 +709,7 @@ export function ActiveLoanDetail() {
                 <div key={row.id} className="p-4 space-y-2">
                   <div className="flex items-center justify-between gap-3">
                     <p className="font-medium">#{row.installment_number} · {formatDate(row.due_date)}</p>
-                    <ScheduleStatusIcon status={row.status} />
+                    <ScheduleStatusIcon status={scheduleDisplayStatus(row)} />
                   </div>
                   <div className="grid grid-cols-3 gap-2 text-xs">
                     <div>
@@ -749,7 +749,7 @@ export function ActiveLoanDetail() {
                     <td className="p-3 text-right font-mono">{fmt(row.interest_due)}</td>
                     <td className="p-3 text-right font-mono font-medium">{fmt(row.total_due)}</td>
                     <td className="p-3">
-                      <div className="flex justify-center"><ScheduleStatusIcon status={row.status} /></div>
+                      <div className="flex justify-center"><ScheduleStatusIcon status={scheduleDisplayStatus(row)} /></div>
                     </td>
                   </tr>
                 ))}

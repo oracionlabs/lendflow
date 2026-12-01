@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import api from '@/lib/api'
 import { formatCents, formatDate } from '@/lib/utils'
 import { quoteAdvance } from '@lendflow/shared'
-import { loanBalance, loanTitle } from '@/lib/loan-label'
+import { loanBalance, loanTitle, scheduleDisplayStatus } from '@/lib/loan-label'
 
 interface ScheduleRow {
   installment_number: number
@@ -134,7 +134,7 @@ export function TrackLoans() {
                     <div key={row.installment_number} className="flex items-center justify-between gap-3 py-3">
                       <div>
                         <p className="font-medium">#{row.installment_number} · {formatDate(row.due_date)}</p>
-                        <p className="text-xs text-muted-foreground capitalize mt-0.5">{row.status}{(row.total_paid ?? 0) > 0 ? ` · ${formatCents(row.total_paid ?? 0, loan.currency)} received` : ''}</p>
+                        <p className="text-xs text-muted-foreground capitalize mt-0.5">{scheduleDisplayStatus(row)}{(row.total_paid ?? 0) > 0 ? ` · ${formatCents(row.total_paid ?? 0, loan.currency)} received` : ''}</p>
                       </div>
                       <p className="font-mono font-medium">{formatCents(Math.max(0, row.total_due - (row.total_paid ?? 0)) || row.total_due, loan.currency)}</p>
                     </div>

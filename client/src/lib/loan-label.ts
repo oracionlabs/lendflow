@@ -61,6 +61,13 @@ function manilaToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date())
 }
 
+export function scheduleDisplayStatus(row: { status: string; due_date: string; total_paid?: number | null }, today = manilaToday()) {
+  if (row.due_date > today && ['due', 'late', 'missed'].includes(row.status)) {
+    return (row.total_paid ?? 0) > 0 ? 'partial' : 'upcoming'
+  }
+  return row.status
+}
+
 function addIsoDays(iso: string, days: number) {
   const date = new Date(`${iso}T00:00:00Z`)
   date.setUTCDate(date.getUTCDate() + days)

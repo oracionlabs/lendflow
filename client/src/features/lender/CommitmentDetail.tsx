@@ -1,3 +1,4 @@
+import { scheduleDisplayStatus } from '@/lib/loan-label'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useParams, Link } from 'react-router-dom'
 import { useRef, useState } from 'react'
@@ -429,7 +430,7 @@ export function CommitmentDetail() {
               <div key={row.id} className="flex items-center justify-between gap-3 border-b py-2 last:border-0 text-sm">
                 <div>
                   <p>#{row.installment_number} · {formatDate(row.due_date)}</p>
-                  <p className="text-xs text-muted-foreground capitalize">{row.status}{row.total_paid > 0 ? ` · ${fmt(row.total_paid)} received` : ''}</p>
+                  <p className="text-xs text-muted-foreground capitalize">{scheduleDisplayStatus(row)}{row.total_paid > 0 ? ` · ${fmt(row.total_paid)} received` : ''}</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="font-mono">{fmt(owed > 0 ? owed : row.total_due)}</span>

@@ -36,7 +36,7 @@ export async function runLatePaymentJob() {
 
   for (const item of overdue ?? []) {
     const daysLate = Math.floor((now.getTime() - new Date(item.due_date).getTime()) / 86400000)
-    await db.from('loan_schedule').update({ status: 'late', days_late: daysLate, late_fee: lateFeeFlat }).eq('id', item.id)
+    await db.from('loan_schedule').update({ status: 'late', days_late: daysLate, late_fee: lateFeeFlat }).eq('id', item.id).eq('status', 'due').eq('due_date', item.due_date)
   }
 
   // 4. Find "late" installments that have been late 30+ days -> missed
@@ -51,7 +51,7 @@ export async function runLatePaymentJob() {
 
   for (const item of lateItems ?? []) {
     const daysLate = Math.floor((now.getTime() - new Date(item.due_date).getTime()) / 86400000)
-    await db.from('loan_schedule').update({ status: 'missed', days_late: daysLate }).eq('id', item.id)
+    await db.from('loan_schedule').update({ status: 'missed', days_late: daysLate }).eq('id', item.id).eq('status', 'late').eq('due_date', item.due_date)
   }
 
   // 5. Detect defaults: N consecutive missed payments
