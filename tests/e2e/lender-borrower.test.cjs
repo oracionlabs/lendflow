@@ -79,6 +79,7 @@ const scenarios = [
   'InstaPay attachment stays pending and lender confirms fixture',
   'lender days, weeks, disabled and custom reach borrower UI',
   'desk shows prorated payoff and keeps scheduled recording',
+  'collections worklist filters and refreshes after extension',
 ];
 
 for (const width of [390, 1440]) {
@@ -435,11 +436,11 @@ async function runScenario(width, scenario, test) {
       const row = lender.getByRole('row').filter({ hasText: 'L-F480' });
       const totals = lender.getByRole('region', { name: 'Loan totals' });
       await visible(totals.getByText('Capital deployed'));
-      assert.equal(await totals.locator('dt').count(), 6);
-      const grid = await totals.locator('dl').boundingBox();
-      assert.ok(grid.height < (width === 390 ? 100 : 65), JSON.stringify(grid));
+      assert.equal(await totals.locator(':scope > div > *').count(), 6);
+      const grid = await totals.locator(':scope > div').boundingBox();
+      assert.ok(grid.height < (width === 390 ? 115 : 75), JSON.stringify(grid));
       await visible(row);
-      assert.ok((await row.boundingBox()).y < 320);
+      assert.ok((await row.boundingBox()).y < 340);
       assert.equal(
         await lender.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -653,6 +654,121 @@ async function runScenario(width, scenario, test) {
         page
           .getByRole('button', { name: /^Pay now/ })
           .getByText(money(1800000), { exact: true }),
+      );
+    },
+  );
+  await check(
+    'collections worklist filters and refreshes after extension',
+    async () => {
+      const base = fixtures.wallet;
+      const row = base.loan_schedule[0];
+      fixtures.desk = {
+        ...base,
+        id: 'collection-desk',
+        payment_channel: 'instapay',
+        interest_rate: 0.365,
+        users: { name: 'Overdue fixture' },
+        loan_schedule: [
+          {
+            ...row,
+            due_date: day(-1),
+            status: 'due',
+            principal_due: 2900000,
+            interest_due: 100000,
+            total_due: 3000000,
+          },
+        ],
+      };
+      for (const [name, offset, currency, paid] of [
+        ['Today PHP', 0, 'PHP', 0],
+        ['Today USD', 0, 'USD', 10000],
+        ['Day seven', 7, 'PHP', 0],
+        ['Day eight', 8, 'PHP', 0],
+      ]) {
+        const id = name.toLowerCase().replaceAll(' ', '-');
+        const installment = {
+          ...row,
+          due_date: day(offset),
+          total_paid: paid,
+          status: paid ? 'partial' : 'upcoming',
+        };
+        fixtures[id] = {
+          ...base,
+          id,
+          currency,
+          collectionFixture: true,
+          users: { name },
+          loan_schedule:
+            name === 'Today PHP'
+              ? [
+                  {
+                    ...row,
+                    installment_number: 0,
+                    due_date: day(-5),
+                    total_due: 0,
+                    total_paid: 0,
+                  },
+                  installment,
+                ]
+              : [installment],
+        };
+      }
+      const lender = await pageFor('lender');
+      await lender.clock.setFixedTime(new Date('2026-11-30T17:00:00Z'));
+      await navigate(lender, '/lender/loans');
+      const totals = lender.getByRole('region', { name: 'Loan totals' });
+      const due = totals.getByRole('button', { name: /Due today/ });
+      const overdue = totals.getByRole('button', { name: /Overdue/ });
+      const upcoming = totals.getByRole('button', { name: /Next 7 days/ });
+      const search = lender.getByLabel('Search loans');
+      const loanRow = (name) =>
+        lender.getByRole('row').filter({ hasText: name });
+      await visible(loanRow('Day eight'));
+      await due.focus();
+      await lender.keyboard.press('Space');
+      assert.equal(await due.getAttribute('aria-pressed'), 'true');
+      await visible(due.getByText(money(110000), { exact: true }));
+      await visible(due.getByText('$1,000.00', { exact: true }));
+      await visible(loanRow('Today PHP'));
+      await visible(loanRow('Today USD'));
+      assert.equal(await loanRow('Overdue fixture').count(), 0);
+      await search.fill('usd');
+      assert.equal(await loanRow('Today PHP').count(), 0);
+      await visible(loanRow('Today USD'));
+      await search.fill('');
+      await upcoming.click();
+      await visible(loanRow('Day seven'));
+      assert.equal(await loanRow('Day eight').count(), 0);
+      await lender
+        .getByRole('button', { name: 'All loans', exact: true })
+        .click();
+      await visible(loanRow('Day eight'));
+
+      await overdue.click();
+      const moved = loanRow('Overdue fixture');
+      await moved.getByRole('button', { name: 'Record payment' }).click();
+      const dialog = lender.getByRole('dialog', { name: 'Record payment' });
+      await dialog.getByLabel('Amount received').fill('12000');
+      await dialog.getByLabel('Extend due date (optional)').fill(day(7));
+      await dialog
+        .getByRole('button', { name: 'Record ' + money(1200000) })
+        .click();
+      await moved.waitFor({ state: 'hidden' });
+      await lender.waitForFunction(
+        () => document.activeElement?.id === 'loan-search',
+      );
+      await visible(lender.getByText('No loans match the current filters.'));
+      assert.equal(await overdue.getAttribute('aria-pressed'), 'true');
+      await upcoming.click();
+      await visible(moved);
+      await visible(moved.getByText(money(1814400), { exact: true }));
+      await visible(upcoming.getByText(money(1924400), { exact: true }));
+      await visible(moved.getByRole('button', { name: 'Record payment' }));
+      assert.equal(
+        await lender.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        true,
       );
     },
   );

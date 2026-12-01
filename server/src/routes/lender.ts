@@ -106,7 +106,7 @@ router.get('/commitments', async (req: Request, res: Response): Promise<void> =>
         amount_requested, approved_amount, monthly_payment, currency,
         loan_kind, product_name, payment_channel,
         users!borrower_id (name),
-        loan_schedule (installment_number, due_date, total_due, total_paid, status, principal_due, principal_paid, interest_due, interest_paid, paid_at)
+        loan_schedule (installment_number, due_date, total_due, total_paid, status, principal_due, principal_paid, interest_due, interest_paid, late_fee, paid_at)
       )
     `)
     .eq('lender_id', user.id)

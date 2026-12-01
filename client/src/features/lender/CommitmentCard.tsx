@@ -20,6 +20,7 @@ interface ScheduleRow {
   principal_paid?: number
   interest_due?: number
   interest_paid?: number
+  late_fee?: number | null
   paid_at?: string | null
 }
 

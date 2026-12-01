@@ -21,6 +21,7 @@ Run each flow at 390 × 900 and 1440 × 900.
 | InstaPay note and receipt | The borrower sees the submitted receipt and pending state after reload. Recorded payment progress stays unchanged while pending. A different lender sees no pending receipt. The assigned lender can confirm and the borrower sees the resulting paid-off state. |
 | Extension settings | Days, weeks, a borrower-selected date, and disabled each control the available borrower action and due-date input. The amount of new interest is shown before confirmation. |
 | Lender desk and loan detail | The compact strip keeps the loan list visible. The desk and Pay now agree on prorated payoff. A future installment uses its new date and upcoming status even with a stale due flag. Expected yield includes remaining scheduled interest. |
+| Collections worklist | Due-date filters and search agree on the earliest unpaid installment, including a partially paid one. Currency totals stay separate. The Manila seven-day window includes day seven. A recorded extension moves the loan to the new bucket and updates totals. |
 | Lender payment actions | Record payment detects a partial, full scheduled, and full prorated payment from the entered amount. Only a partial offers an extension date. Payment, share, terms, and cancellation dialogs open and close independently. |
 
 ## Payment integration checks

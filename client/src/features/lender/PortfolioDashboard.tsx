@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext'
 import { formatCents, useCurrency } from '@/lib/utils'
 import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
 import { type DashboardLoan } from '@/features/lender/CommitmentCard'
+import { currencyTotals } from '@/features/lender/LenderCollections'
 import { LoanBook } from '@/features/lender/LenderLoans'
 import { BorrowerRequests } from '@/features/lender/BorrowerRequests'
 import type { FundingCommitment } from '@lendflow/shared'
@@ -32,7 +33,7 @@ interface CommitmentWithLoan extends FundingCommitment {
 interface LoanRequest { id: string; amount_requested: number; purpose: string; status: string; users: { name: string } | null }
 
 export function PortfolioDashboard() {
-  useCurrency() // subscribe to currency changes
+  const currency = useCurrency()
   const { user } = useAuth()
 
   const { data: summary, isLoading } = useQuery({
@@ -77,11 +78,15 @@ export function PortfolioDashboard() {
 
   const openLoans = (commitments ?? []).filter(c => ['active', 'repaying'].includes(c.status) || ['active', 'repaying', 'funding', 'fully_funded'].includes(c.loans?.status))
 
+  const deployed = commitments
+    ?.filter(item => ['active', 'repaying'].includes(item.status))
+    .map(item => ({ amount: item.amount, currency: item.loans?.currency }))
+
   return (
     <div>
       <BorrowerRequests />
       <LoanBook requests={false} portfolioFigures={[
-        { label: 'Capital deployed', value: formatCents(summary?.total_committed ?? 0) },
+        { label: 'Capital deployed', value: deployed ? currencyTotals(deployed, currency) : formatCents(summary?.total_committed ?? 0) },
         { label: 'Yield earned', value: formatCents(summary?.total_yield_earned ?? 0), accent: true },
         { label: 'Active loans', value: summary?.active_loans ?? openLoans.length },
       ]} />

@@ -147,17 +147,28 @@ function createFixture(browser, width, test) {
         return reply({ commitments: [] });
       if (p === '/api/lender/commitments')
         return reply({
-          commitments: fixtures.desk
-            ? [
-                {
-                  id: 'desk-commitment',
-                  amount: 2900000,
-                  share_percent: 100,
-                  status: 'active',
-                  loans: fixtures.desk,
-                },
-              ]
-            : [],
+          commitments: [
+            ...(fixtures.desk
+              ? [
+                  {
+                    id: 'desk-commitment',
+                    amount: 2900000,
+                    share_percent: 100,
+                    status: 'active',
+                    loans: fixtures.desk,
+                  },
+                ]
+              : []),
+            ...Object.values(fixtures)
+              .filter((loan) => loan.collectionFixture)
+              .map((loan) => ({
+                id: loan.id + '-commitment',
+                amount: loan.approved_amount,
+                share_percent: 100,
+                status: 'active',
+                loans: loan,
+              })),
+          ],
         });
       if (p.endsWith('/access') && p.startsWith('/api/lender/loans/'))
         return reply({ access_token: 'synthetic-share-token' });
@@ -188,7 +199,14 @@ function createFixture(browser, width, test) {
         const payment = route.request().postDataJSON();
         if (payment.mode === 'partial') {
           assert.equal(payment.amount, 1200000);
-          assert.equal(payment.extend_due_date, day(20));
+          const row = fixtures.desk.loan_schedule[0];
+          const requestedDate = payment.extend_due_date;
+          assert.ok([day(20), day(7)].includes(requestedDate));
+          const days =
+            (Date.parse(requestedDate) - Date.parse(row.due_date)) / 86400000;
+          const extra = Math.round(
+            (1800000 * fixtures.desk.interest_rate * days) / 365,
+          );
           activity.set(fixtures.desk.id, [
             {
               id: 1,
@@ -198,22 +216,21 @@ function createFixture(browser, width, test) {
               recorded_at: day(0) + 'T04:00:00Z',
               principal_paid: 1100000,
               interest_paid: 100000,
-              old_due_date: day(10),
-              new_due_date: day(20),
-              interest_added: 18000,
+              old_due_date: row.due_date,
+              new_due_date: requestedDate,
+              interest_added: extra,
               interest_saved: 0,
-              remaining_balance: 1818000,
+              remaining_balance: 1800000 + extra,
             },
           ]);
-          const row = fixtures.desk.loan_schedule[0];
           Object.assign(row, {
-            due_date: day(20),
+            due_date: requestedDate,
             status: 'partial',
             total_paid: 1200000,
             principal_paid: 1100000,
             interest_paid: 100000,
-            interest_due: 118000,
-            total_due: 3018000,
+            interest_due: 100000 + extra,
+            total_due: 3000000 + extra,
           });
         }
         // The early-payoff case in this scenario validates the request, then reuses this loan for the partial flow.

@@ -1,124 +1,64 @@
-import { Link } from 'react-router-dom'
-import { formatCents, formatDate } from '@/lib/utils'
-import { collectionBucket, loanBalance } from '@/lib/loan-label'
-import { LOAN_PURPOSE_LABELS } from '@lendflow/shared'
-import type { DashboardLoan } from './CommitmentCard'
-import { ChevronRight } from 'lucide-react'
-
-interface CollectionCommitment {
-  id: string
-  loans?: DashboardLoan | null
-}
-
-interface CollectionRow {
-  id: string
-  bucket: 'overdue' | 'today' | 'upcoming'
-  due: string
-  amount: number
-  currency?: string
-  name: string
-  title: string
-}
-
-function personName(users: DashboardLoan['users']): string {
-  if (!users) return ''
-  const row = Array.isArray(users) ? users[0] : users
-  return row?.name ?? ''
-}
-
-function rowsFor(commitments: CollectionCommitment[]): CollectionRow[] {
-  const rows: CollectionRow[] = []
-  for (const commitment of commitments) {
-    const loan = commitment.loans
-    if (!loan) continue
-    const balance = loanBalance(loan.loan_schedule)
-    if (!balance.nextDue || balance.remaining <= 0) continue
-    const bucket = collectionBucket(balance.nextDue)
-    if (!bucket) continue
-    const next = [...(loan.loan_schedule ?? [])]
-      .filter(row => !['paid', 'waived'].includes(row.status) && row.due_date === balance.nextDue)
-      [0]
-    const amount = next ? Math.max(0, next.total_due - (next.total_paid ?? 0)) : balance.remaining
-    const title = loan.loan_kind === 'product' && loan.product_name
-      ? loan.product_name
-      : (LOAN_PURPOSE_LABELS[loan.purpose] ?? loan.purpose)
-    rows.push({
-      id: commitment.id,
-      bucket,
-      due: balance.nextDue,
-      amount,
-      currency: loan.currency,
-      name: personName(loan.users) || title,
-      title,
-    })
-  }
-  return rows.sort((a, b) => a.due.localeCompare(b.due))
-}
-
-function CollectionList({ title, rows, empty }: { title: string; rows: CollectionRow[]; empty?: string }) {
-  return (
-    <div>
-      <div className="flex items-end justify-between border-b border-foreground px-6 pb-2.5">
-        <p className="caps">{title}</p>
-      </div>
-      {rows.length === 0 ? (
-        <p className="px-6 py-4 text-[12.5px] text-muted-foreground">{empty}</p>
-      ) : rows.map(row => (
-        <Link key={row.id} to={`/lender/commitments/${row.id}`} className="flex min-h-14 items-center gap-3 border-b border-border px-6 hover:bg-card">
-          <span className="min-w-0 flex-1">
-            <span className="block text-[13.5px] font-medium">{row.name}</span>
-            <span className="block text-[12.5px] text-muted-foreground">{row.title} · {formatDate(row.due)}</span>
-          </span>
-          <span className="num text-lg">{formatCents(row.amount, row.currency)}</span>
-          <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
-        </Link>
-      ))}
-    </div>
-  )
-}
+import { formatCents } from '@/lib/utils'
+import type { CollectionBucket } from '@/lib/loan-label'
 
 export interface DeskFigure {
   label: string
-  value: string | number
+  value: string | number | string[]
   accent?: boolean
 }
 
-export function LenderCollections({ commitments, figuresOnly = false, portfolioFigures = [] }: {
-  commitments: CollectionCommitment[]
-  figuresOnly?: boolean
+const collections: { bucket: CollectionBucket; label: string }[] = [
+  { bucket: 'today', label: 'Due today' },
+  { bucket: 'overdue', label: 'Overdue' },
+  { bucket: 'upcoming', label: 'Next 7 days' },
+]
+
+export function currencyTotals(rows: { amount: number; currency?: string }[], fallback: string): string[] {
+  const totals = new Map<string, number>()
+  for (const row of rows) {
+    const currency = row.currency || fallback
+    totals.set(currency, (totals.get(currency) ?? 0) + row.amount)
+  }
+  if (!totals.size) return [formatCents(0, fallback)]
+  return [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) => formatCents(amount, currency))
+}
+
+export function LenderCollections({ rows, selected, onSelect, fallbackCurrency, portfolioFigures = [] }: {
+  rows: { bucket: CollectionBucket | null; amount: number; currency?: string }[]
+  selected: CollectionBucket | null
+  onSelect: (bucket: CollectionBucket | null) => void
+  fallbackCurrency: string
   portfolioFigures?: DeskFigure[]
 }) {
-  const rows = rowsFor(commitments)
-  const dueToday = rows.filter(row => row.bucket === 'today')
-  const upcoming = rows.filter(row => row.bucket === 'upcoming')
-  const overdue = rows.filter(row => row.bucket === 'overdue')
-  const currency = rows.find(row => row.currency)?.currency ?? commitments.find(item => item.loans?.currency)?.loans?.currency
-  const sum = (list: CollectionRow[]) => list.reduce((total, row) => total + row.amount, 0)
-
-  const figures = [
-    ...portfolioFigures,
-    { label: 'Due today', value: formatCents(sum(dueToday), currency) },
-    { label: 'Overdue', value: formatCents(sum(overdue), currency), accent: overdue.length > 0 },
-    { label: 'Next 7 days', value: formatCents(sum(upcoming), currency) },
-  ]
+  const labelStyle = 'text-[11px] leading-tight text-muted-foreground'
+  const valueStyle = 'num mt-0.5 break-words text-sm leading-tight tabular-nums sm:text-base'
 
   return (
     <section aria-label="Loan totals">
-      <dl className={`mx-4 grid grid-cols-3 gap-x-3 gap-y-2 border-y border-border px-2 py-2 sm:mx-6 sm:px-3 ${portfolioFigures.length ? 'md:grid-cols-6' : ''}`}>
-        {figures.map(({ label, value, accent }) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-[11px] leading-tight text-muted-foreground">{label}</dt>
-            <dd className={`num mt-0.5 break-words text-sm leading-tight tabular-nums sm:text-base ${accent ? 'text-accent' : ''}`}>{value}</dd>
+      <div className={`mx-4 grid grid-cols-3 items-start gap-x-2 gap-y-2 border-y border-border px-2 py-2 sm:mx-6 sm:px-3 ${portfolioFigures.length ? 'md:grid-cols-6' : ''}`}>
+        {portfolioFigures.map(({ label, value, accent }) => (
+          <div key={label} className="min-w-0 px-1.5">
+            <p className={labelStyle}>{label}</p>
+            <p className={`${valueStyle} ${accent ? 'text-accent' : ''}`}>
+              {Array.isArray(value) ? value.map(amount => <span key={amount} className="block">{amount}</span>) : value}
+            </p>
           </div>
         ))}
-      </dl>
-      {!figuresOnly && (
-        <>
-          <CollectionList title="Due today" rows={dueToday} empty="Nothing due today." />
-          <CollectionList title="Upcoming" rows={upcoming} empty="Nothing due in the next 7 days." />
-          {overdue.length > 0 && <CollectionList title="Overdue" rows={overdue} />}
-        </>
-      )}
+        {collections.map(({ bucket, label }) => {
+          const matching = rows.filter(row => row.bucket === bucket)
+          const active = selected === bucket
+          return (
+            <button key={bucket} type="button" aria-pressed={active} aria-controls="lender-loan-results"
+              onClick={() => onSelect(active ? null : bucket)}
+              className={`min-h-11 min-w-0 rounded px-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'bg-card ring-1 ring-inset ring-foreground' : 'hover:bg-card'}`}>
+              <span className={`block ${labelStyle}`}>{label}</span>
+              <span className={`block ${valueStyle} ${bucket === 'overdue' && matching.length ? 'text-accent' : ''}`}>
+                {currencyTotals(matching, fallbackCurrency).map(amount => <span key={amount} className="block">{amount}</span>)}
+              </span>
+            </button>
+          )
+        })}
+      </div>
     </section>
   )
 }
