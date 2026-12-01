@@ -23,14 +23,18 @@ Run each flow at 390 × 900 and 1440 × 900.
 | Lender desk and loan detail | The compact strip keeps the loan list visible. The desk and Pay now agree on prorated payoff. A future installment uses its new date and upcoming status even with a stale due flag. Expected yield includes remaining scheduled interest. |
 | Lender payment actions | Record payment detects a partial, full scheduled, and full prorated payment from the entered amount. Only a partial offers an extension date. Payment, share, terms, and cancellation dialogs open and close independently. |
 
-## API and database integration plan
+## Payment integration checks
+
+Run `pnpm test:integration`. Each test creates its own in-memory PostgreSQL database, applies the payment migrations, and invokes the real lender and borrower route handlers through a local SQL adapter. The partial-payment check verifies that an invalid extension date leaves the ledger and schedule untouched, and that a valid extension saves the allocation, new interest, and due date seen by both roles. The payoff check verifies an out-of-date amount is rejected, the exact prorated amount settles every installment, and principal and interest reconcile to the centavo.
+
+These checks cover direct lender payment recording. They use synthetic authenticated identities and bypass the HTTP and Supabase Auth layers. InstaPay receipt confirmation is deferred.
+
+## Remaining integration plan
 
 Use a disposable local Supabase instance with the API and migrations applied. Create two independent borrower accounts and two lender accounts using synthetic addresses. Seed a wallet loan and an InstaPay loan with known integer-centavo balances. The Playwright fixtures do not run this backend.
 
 1. Register and sign in with real local Auth. Verify session and loan ownership through the API for both borrower and lender pairs.
-2. Record a partial payment with an extension. Verify the exact principal and interest allocation, wallet or ledger entries, new schedule, yield, and date in both views. Try a rejected date and verify that no payment was recorded.
-3. Submit an InstaPay note and fixture receipt. Verify financial state stays unchanged until confirmation. Check rejection and duplicate confirmation behavior, including two lender tabs confirming the same request.
-4. Record the full prorated payoff and verify the loan closes. Reconcile the payoff to the recorded principal and interest to the centavo.
-5. Run the late-payment job across Manila midnight and a grace-period boundary. Verify extended installments retain the new date and are not classified using the old schedule.
+2. Run the payment integration flows over HTTP with real local Auth and PostgREST.
+3. Run the late-payment job across Manila midnight and a grace-period boundary. Verify extended installments retain the new date and are not classified using the old schedule.
 
 Keep the integration run on a disposable database and use fixture receipts throughout.
