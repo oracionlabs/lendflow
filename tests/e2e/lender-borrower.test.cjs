@@ -735,6 +735,22 @@ async function runScenario(width, scenario, test) {
       await search.fill('usd');
       assert.equal(await loanRow('Today PHP').count(), 0);
       await visible(loanRow('Today USD'));
+      const layout = lender.getByRole('group', { name: 'Loan layout' });
+      const grid = layout.getByRole('button', { name: 'Grid' });
+      const list = layout.getByRole('button', { name: 'List' });
+      await grid.focus();
+      await lender.keyboard.press('Enter');
+      assert.equal(await grid.getAttribute('aria-pressed'), 'true');
+      assert.equal(await due.getAttribute('aria-pressed'), 'true');
+      await visible(lender.getByRole('article', { name: 'Today USD' }));
+      assert.equal(
+        await lender.getByRole('article', { name: 'Today PHP' }).count(),
+        0,
+      );
+      await list.click();
+      assert.equal(await list.getAttribute('aria-pressed'), 'true');
+      await visible(loanRow('Today USD'));
+      assert.equal(await search.inputValue(), 'usd');
       await search.fill('');
       await upcoming.click();
       await visible(loanRow('Day seven'));
@@ -745,7 +761,8 @@ async function runScenario(width, scenario, test) {
       await visible(loanRow('Day eight'));
 
       await overdue.click();
-      const moved = loanRow('Overdue fixture');
+      await grid.click();
+      const moved = lender.getByRole('article', { name: 'Overdue fixture' });
       await moved.getByRole('button', { name: 'Record payment' }).click();
       const dialog = lender.getByRole('dialog', { name: 'Record payment' });
       await dialog.getByLabel('Amount received').fill('12000');
@@ -770,6 +787,11 @@ async function runScenario(width, scenario, test) {
         ),
         true,
       );
+      await lender.reload({ waitUntil: 'domcontentloaded' });
+      await visible(moved);
+      assert.equal(await grid.getAttribute('aria-pressed'), 'true');
+      await moved.getByRole('link').click();
+      await lender.waitForURL('**/lender/commitments/desk-commitment');
     },
   );
 }

@@ -9,7 +9,7 @@ import { CardSkeleton } from '@/components/shared/LoadingSkeleton'
 import { type DashboardLoan } from '@/features/lender/CommitmentCard'
 import { LOAN_PURPOSE_LABELS, manilaToday } from '@lendflow/shared'
 import type { FundingCommitment } from '@lendflow/shared'
-import { TrendingUp } from 'lucide-react'
+import { LayoutGrid, List, TrendingUp } from 'lucide-react'
 import { currencyTotals, LenderCollections, type DeskFigure } from '@/features/lender/LenderCollections'
 import { BorrowerRequests } from '@/features/lender/BorrowerRequests'
 import { borrowerLoanSummary, collectionBucket, type CollectionBucket } from '@/lib/loan-label'
@@ -41,6 +41,14 @@ type DeskLoan = {
   bucket: CollectionBucket | null
 }
 
+const viewKey = 'lendflow:lender-loan-view'
+const views = [
+  { value: 'list', label: 'List', Icon: List },
+  { value: 'grid', label: 'Grid', Icon: LayoutGrid },
+] as const
+
+type LoanView = typeof views[number]['value']
+
 function typeLines(loan: DashboardLoan) {
   if (loan.loan_kind === 'product' && loan.product_name) return ['Product', loan.product_name]
   return ['Cash', LOAN_PURPOSE_LABELS[loan.purpose as keyof typeof LOAN_PURPOSE_LABELS] ?? loan.purpose]
@@ -68,6 +76,14 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
   const qc = useQueryClient()
   const searchRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
+  const [view, setView] = useState<LoanView>(() => {
+    try { return localStorage.getItem(viewKey) === 'grid' ? 'grid' : 'list' }
+    catch { return 'list' }
+  })
+  function chooseView(value: LoanView) {
+    setView(value)
+    try { localStorage.setItem(viewKey, value) } catch { /* Keep the current view when storage is unavailable. */ }
+  }
   const [bucket, setBucket] = useState<CollectionBucket | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const { data: commitments, isLoading } = useQuery({
@@ -97,6 +113,9 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
   const active = matches.filter(row => activeStatuses.includes(row.item.loans.status))
     .sort((left, right) => (left.summary.nextDue?.date ?? '9999').localeCompare(right.summary.nextDue?.date ?? '9999'))
   const completed = matches.filter(row => row.item.loans.status === 'completed')
+  const recordAction = ({ item }: DeskLoan) => item.loans.payment_channel === 'instapay'
+    ? () => setSelectedId(item.id)
+    : undefined
   const selected = rows.find(row => row.item.id === selectedId)?.item ?? null
   const collectionRows = rows.map(row => ({
     bucket: row.bucket, amount: row.summary.nextDue?.amount ?? 0, currency: row.item.loans.currency,
@@ -136,14 +155,26 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
           <label className="caps text-muted-foreground" htmlFor="loan-search">Search loans</label>
           {bucket && <button type="button" onClick={() => setBucket(null)} className="min-h-11 px-2 text-sm font-semibold text-accent">All loans</button>}
         </div>
-        <input
-          id="loan-search"
-          ref={searchRef}
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Borrower, loan, or product"
-          className="mt-2 w-full border-b border-foreground bg-transparent py-2 text-sm outline-none"
-        />
+        <div className="mt-1 flex items-center gap-2">
+          <input
+            id="loan-search"
+            ref={searchRef}
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Borrower, loan, or product"
+            className="min-h-11 min-w-0 flex-1 border-b border-foreground bg-transparent py-2 text-sm outline-none"
+          />
+          {commitments?.length ? (
+            <div role="group" aria-label="Loan layout" className="inline-flex rounded-lg border border-border p-0.5">
+              {views.map(({ value, label, Icon }) => (
+                <button key={value} type="button" aria-pressed={view === value} onClick={() => chooseView(value)}
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                  <Icon className="size-4" aria-hidden="true" />{label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
       </div>
 
       {!commitments?.length ? (
@@ -162,6 +193,25 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
             <p role="status" className="sr-only">{active.length + completed.length} matching loans</p>
             {active.length === 0 && completed.length === 0 ? (
               <p className="px-6 py-4 text-sm text-muted-foreground">No loans match the current filters.</p>
+            ) : view === 'grid' ? (
+              <div className="space-y-5 px-6">
+                {[{ title: 'Active', loans: active }, { title: 'Completed', loans: completed }]
+                  .filter(group => group.loans.length > 0)
+                  .map(({ title, loans }) => (
+                    <section key={title} aria-label={`${title} loans`}>
+                      <h2 className="caps mb-2">{title} · {loans.length}</h2>
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {loans.map(row => <PortfolioCard key={row.item.id} row={row} onRecord={title === 'Active' ? recordAction(row) : undefined} />)}
+                      </div>
+                      {title === 'Active' && (
+                        <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 border-t border-border pt-2 text-sm">
+                          <div><dt className="text-xs text-muted-foreground">Total lent</dt><dd className="num">{lentTotals.join(' · ')}</dd></div>
+                          <div><dt className="text-xs text-muted-foreground">Total payoff today</dt><dd className="num">{payoffTotals.join(' · ')}</dd></div>
+                        </dl>
+                      )}
+                    </section>
+                  ))}
+              </div>
             ) : (
               <table className="w-full min-w-[760px] text-left">
                 <thead>
@@ -180,7 +230,7 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
                     <td colSpan={7} className="px-6 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.16em]">Active · {active.length}</td>
                   </tr>
                   {active.map(row => (
-                    <PortfolioRow key={row.item.id} row={row} onRecord={row.item.loans.payment_channel === 'instapay' ? () => setSelectedId(row.item.id) : undefined} />
+                    <PortfolioRow key={row.item.id} row={row} onRecord={recordAction(row)} />
                   ))}
                   {active.length > 0 && <tr className="border-t border-foreground">
                     <td className="px-6 py-3 text-[11px] font-semibold uppercase tracking-[0.16em]">Total</td>
@@ -222,16 +272,13 @@ export function LoanBook({ requests = true, portfolioFigures }: { requests?: boo
   )
 }
 
-function PortfolioRow({ row: { item, summary }, onRecord }: { row: DeskLoan; onRecord?: () => void }) {
+function PortfolioRow({ row, onRecord }: { row: DeskLoan; onRecord?: () => void }) {
+  const { item, summary } = row
   const navigate = useNavigate()
   const detailPath = `/lender/commitments/${item.id}`
   const loan = item.loans
   const currency = loan.currency
-  const { payoffToday, scheduledRemaining, nextDue: next } = summary
-  const gap = next?.daysTo ?? 0
-  const installments = loan.loan_schedule ?? []
-  const isFinal = next && installments.length > 1 && installments.every(row => row.installment_number <= (next.installmentNumber ?? 0))
-  const done = loan.status === 'completed'
+  const { payoffToday, scheduledRemaining } = summary
   const [kind, detail] = typeLines(loan)
 
   return (
@@ -258,16 +305,7 @@ function PortfolioRow({ row: { item, summary }, onRecord }: { row: DeskLoan; onR
       </td>
       <td className="num px-3 py-3">{formatCents(payoffToday, currency)}</td>
       <td className="px-3 py-3 text-[13px]">
-        {done ? (
-          <p className="text-muted-foreground">Paid off {paidOffOn(loan)}</p>
-        ) : next ? (
-          <>
-            <p>{formatDue(next.date)} · {gap === 0 ? 'today' : gap < 0 ? `${Math.abs(gap)}d late` : `${gap}d`}</p>
-            <p className="num">{formatCents(next.amount, currency)}{isFinal ? ' · final' : ''}</p>
-          </>
-        ) : (
-          <p className="text-muted-foreground">No payment due</p>
-        )}
+        <NextPayment row={row} />
       </td>
       <td className="px-6 py-3 text-right">
         {onRecord && scheduledRemaining > 0 && (
@@ -275,5 +313,54 @@ function PortfolioRow({ row: { item, summary }, onRecord }: { row: DeskLoan; onR
         )}
       </td>
     </tr>
+  )
+}
+
+function NextPayment({ row: { item, summary } }: { row: DeskLoan }) {
+  const loan = item.loans
+  if (loan.status === 'completed') return <p className="text-muted-foreground">Paid off {paidOffOn(loan)}</p>
+  const next = summary.nextDue
+  if (!next) return <p className="text-muted-foreground">No payment due</p>
+  const gap = next.daysTo
+  const installments = loan.loan_schedule ?? []
+  const isFinal = installments.length > 1 && installments.every(row => row.installment_number <= (next.installmentNumber ?? 0))
+  return (
+    <>
+      <p className={gap < 0 ? 'text-accent' : undefined}>{formatDue(next.date)} · {gap === 0 ? 'today' : gap < 0 ? `${Math.abs(gap)}d late` : `${gap}d`}</p>
+      <p className="num break-words">{formatCents(next.amount, loan.currency)}{isFinal ? ' · final' : ''}</p>
+    </>
+  )
+}
+
+function PortfolioCard({ row, onRecord }: { row: DeskLoan; onRecord?: () => void }) {
+  const { item, summary } = row
+  const loan = item.loans
+  const [kind, detail] = typeLines(loan)
+  const name = personName(loan.users) || 'Borrower'
+  return (
+    <article aria-label={name} className="flex min-w-0 flex-col rounded-xl border border-border bg-card">
+      <Link to={`/lender/commitments/${item.id}`}
+        className="block flex-1 space-y-3 rounded-t-xl p-4 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="break-words text-sm font-semibold">{name}</h3>
+            <p className="break-words text-xs text-muted-foreground">{kind} · {detail}</p>
+          </div>
+          {loan.id && <span className="shrink-0 text-xs text-muted-foreground">{loanCode(loan.id)}</span>}
+        </div>
+        <dl className="grid grid-cols-2 gap-3 border-t border-border pt-3 text-sm">
+          <div className="min-w-0"><dt className="text-xs text-muted-foreground">Lent</dt><dd className="num break-words">{formatCents(item.amount, loan.currency)}</dd></div>
+          <div className="min-w-0"><dt className="text-xs text-muted-foreground">Payoff today</dt><dd className="num break-words">{formatCents(summary.payoffToday, loan.currency)}</dd></div>
+          <div className="min-w-0"><dt className="text-xs text-muted-foreground">Next payment</dt><dd><NextPayment row={row} /></dd></div>
+          <div className="min-w-0"><dt className="text-xs text-muted-foreground">Rate · term</dt><dd>{((loan.interest_rate ?? 0) * 100).toFixed(1)}% · {termLine(loan)}</dd></div>
+        </dl>
+      </Link>
+      {onRecord && summary.scheduledRemaining > 0 && (
+        <button type="button" onClick={onRecord}
+          className="min-h-11 rounded-b-xl border-t border-border px-4 text-left text-sm font-semibold text-accent hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+          Record payment
+        </button>
+      )}
+    </article>
   )
 }
